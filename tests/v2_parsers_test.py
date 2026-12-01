@@ -314,6 +314,16 @@ def test_paid_up_energy_account_has_no_due_date():
     assert parsed["next_bill_date"] == 1_796_000_000
 
 
+def test_autopay_date_falls_back_to_the_open_bill():
+    obligation = num(3, 4200) + ts(4, 1_795_132_800) + ts(5, 1_795_046_400)
+    parsed = v2.parse_energy_account(_summary(v2.ACCOUNT_TYPE_ENERGY, msg(10, obligation)))
+    assert parsed["next_autopay_date"] == 1_795_046_400
+    assert parsed["due_at"] == 1_795_132_800
+    # The summary's own date wins when Base sends it.
+    both = _summary(v2.ACCOUNT_TYPE_ENERGY, ts(7, 1_795_000_000) + msg(10, obligation))
+    assert v2.parse_energy_account(both)["next_autopay_date"] == 1_795_000_000
+
+
 def test_no_energy_account_is_all_unknown():
     # A battery-only home, like a reply seen live: one battery summary.
     parsed = v2.parse_energy_account(_summary(v2.ACCOUNT_TYPE_BATTERY, num(9, 1)) + msg(2, b"m"))
