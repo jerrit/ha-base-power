@@ -1,73 +1,20 @@
-"""Battery size from Base's backup time and from GetHome's nameplate."""
+"""Battery size from GetHome's nameplate and the battery types."""
 
 from __future__ import annotations
 
 import struct
 
-import pytest
-
 from custom_components.base_power import api_v2
-from custom_components.base_power.capacity import CapacityEstimate, nearest_system
+from custom_components.base_power.capacity import nearest_system
 from custom_components.base_power.const import battery_variant_count
 
 
-def _estimate(*readings):
-    estimate = CapacityEstimate()
-    for soc, hours in readings:
-        estimate.add(soc, hours)
-    return estimate
-
-
-def test_measured_gro_single_comes_out_at_25_kwh():
-    # Real readings from a GRO_SINGLE: 30.0 h at 100%, 29.7 h at 99%.
-    estimate = _estimate((100, 30.0), (99, 29.7), (100, 30.0))
-    assert estimate.usable_kwh == 22.5
-    assert estimate.system() == (1, 25)
-    assert estimate.system(1) == (1, 25)
-
-
-@pytest.mark.parametrize(
-    ("units", "nameplate"), [(1, 20), (1, 25), (1, 39.2), (2, 50), (2, 78.4)]
-)
-def test_every_known_size_is_recognised_at_any_charge(units, nameplate):
-    usable = nameplate * 0.9
-    for soc in (50, 75, 100):
-        hours = usable * soc / 100 / 0.75
-        assert _estimate(*[(soc, hours)] * 3).system(units) == (units, nameplate)
-
-
-def test_needs_a_few_readings_at_half_charge_or_more():
-    assert _estimate((100, 30.0), (100, 30.0)).usable_kwh is None
-    assert _estimate((49, 14.7), (40, 12.0), (10, 3.0)).samples == 0
-    for bad in ((None, 30.0), (100, None), (100, 0), (100, float("nan")), (True, 30.0), (101, 30.0)):
-        assert not CapacityEstimate().add(*bad)
-
-
-def test_median_ignores_a_stray_reading():
-    estimate = _estimate((100, 30.0), (100, 30.0), (100, 60.0), (100, 30.0), (100, 1.0))
-    assert estimate.usable_kwh == 22.5
-
-
-def test_keeps_only_the_last_hour():
-    estimate = _estimate(*[(100, 47.04)] * 60, *[(100, 30.0)] * 61)
-    assert estimate.samples == 60
-    assert estimate.system() == (1, 25)
-
-
-def test_a_reading_between_sizes_is_not_used():
-    assert nearest_system(30) is None  # 20% from 25, 23% from 39.2
-    assert nearest_system(60) is None  # a capped dual Core reading
-    assert nearest_system(43, units=1) == (1, 39.2)
-    assert nearest_system(43, units=2) is None
-    assert nearest_system(0) is None
-
-
-def test_diagnostics_summary():
-    assert CapacityEstimate().as_diagnostics() == {
-        "samples": 0, "usable_kwh": None, "min_kwh": None, "max_kwh": None
-    }
-    summary = _estimate((100, 30.0), (99, 29.7), (100, 30.4)).as_diagnostics()
-    assert summary == {"samples": 3, "usable_kwh": 22.5, "min_kwh": 22.5, "max_kwh": 22.8}
+def test_a_size_between_known_sizes_is_not_matched():
+    assert nearest_system(30, tolerance=0.12) is None  # 20% from 25, 23% from 39.2
+    assert nearest_system(60, tolerance=0.12) is None
+    assert nearest_system(43, units=1, tolerance=0.12) == (1, 39.2)
+    assert nearest_system(43, units=2, tolerance=0.12) is None
+    assert nearest_system(0, tolerance=0.12) is None
 
 
 def test_count_from_battery_types():

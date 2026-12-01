@@ -67,7 +67,6 @@ def _compose(
             coordinator._poll = poll.PollState()
             coordinator._totals = coordinator_mod.EnergyTotals()
             coordinator._totals_store = None
-            coordinator._capacity_estimate = coordinator_mod.CapacityEstimate()
             coordinator._reserve = coordinator_mod.ReserveEstimate()
             coordinator._reserve_store = None
             coordinator._reserve_seen_at = None
@@ -243,7 +242,6 @@ async def _coordinator(hass):
     coordinator._poll = poll.PollState()
     coordinator._totals = coordinator_mod.EnergyTotals()
     coordinator._totals_store = None
-    coordinator._capacity_estimate = coordinator_mod.CapacityEstimate()
     coordinator._reserve = coordinator_mod.ReserveEstimate()
     coordinator._reserve_store = None
     coordinator._reserve_seen_at = None
@@ -409,7 +407,7 @@ def test_grid_power_data_records_the_battery_state_behind_an_off_state():
     assert _compose("on_grid")["grid"]["battery_state"] == "on_grid"
 
 
-def _capacity(options, sku, batteries=None, hours=None, readings=(), home=None):
+def _capacity(options, sku, batteries=None, hours=None, home=None):
     coordinator_mod, api, v2, poll = _modules()
 
     async def run():
@@ -423,12 +421,9 @@ def _capacity(options, sku, batteries=None, hours=None, readings=(), home=None):
             coordinator._poll = poll.PollState()
             coordinator._totals = coordinator_mod.EnergyTotals()
             coordinator._totals_store = None
-            coordinator._capacity_estimate = coordinator_mod.CapacityEstimate()
             coordinator._reserve = coordinator_mod.ReserveEstimate()
             coordinator._reserve_store = None
             coordinator._reserve_seen_at = None
-            for soc, hours_750w in readings:
-                coordinator._capacity_estimate.add(soc, hours_750w)
             if home is not None:
                 coordinator._poll.home = dict(v2.empty_home(), available=True, **home)
             coordinator._poll.battery_account = {"plan_name": None, "hardware_sku": sku,
@@ -616,50 +611,29 @@ def test_device_model_uses_the_sku_then_the_battery_model():
 
 # --- capacity for hardware the tables don't know -----------------------------------
 
-# A one-unit battery at full charge, as Base would report a Core: 35.28 kWh usable
-_CORE_READINGS = [(100, 47.04)] * 3
 
-
-def test_estimate_sizes_an_unknown_battery_over_the_prefilled_option():
+def test_unknown_battery_uses_the_capacity_option():
     unknown = _models(("GEN4", "SINGLE"))
-    dashboard, kwh = _capacity({"battery_capacity": "25 kWh (1 unit)"}, None, unknown, readings=_CORE_READINGS)
-    assert (kwh, dashboard["battery_count"], dashboard["capacity_source"]) == (39.2, 1, "estimated")
-    assert dashboard["estimated_usable_kwh"] == 35.28
-    assert dashboard["estimated_capacity_kwh"] == 39.2
-    assert dashboard["battery_count_source"] == "battery_type"
-
-
-def test_estimate_never_overrides_a_known_sku_or_model():
-    dashboard, kwh = _capacity({}, "GRO_SINGLE", readings=_CORE_READINGS)
-    assert (kwh, dashboard["capacity_source"], dashboard["estimated_capacity_kwh"]) == (25, "sku", 39.2)
-    dashboard, kwh = _capacity({}, None, _models(("GEN1", "SINGLE")), readings=_CORE_READINGS)
-    assert (kwh, dashboard["capacity_source"]) == (25, "model")
-
-
-def test_an_estimate_far_from_any_size_falls_back_to_the_option():
-    # 30 kWh nameplate is 20% from 25 and 23% from 39.2, so it is not trusted.
-    readings = [(100, 36.0)] * 3
-    dashboard, kwh = _capacity({"battery_capacity": "39.2 kWh (1 Core)"}, None,
-                               _models(("GEN4", "SINGLE")), readings=readings)
+    dashboard, kwh = _capacity({"battery_capacity": "39.2 kWh (1 Core)"}, None, unknown)
     assert (kwh, dashboard["capacity_source"]) == (39.2, "option")
-    assert dashboard["estimated_usable_kwh"] == 27.0
-    assert dashboard["estimated_capacity_kwh"] is None
+    assert "estimated_capacity_kwh" not in dashboard
 
 
 def test_battery_type_sets_the_count_when_the_model_is_unknown():
-    dashboard, kwh = _capacity({"battery_capacity": "25 kWh (1 unit)"}, None, _models(("GEN3", "DUAL")))
+    dashboard, kwh = _capacity({"battery_capacity": "25 kWh (1 unit)"}, None, _models(("GEN4", "DUAL")))
     assert (kwh, dashboard["battery_count"], dashboard["battery_count_source"]) == (25, 2, "battery_type")
-    # Two units rule out the one-unit sizes, so a Core-sized reading is not used.
-    dashboard, _ = _capacity({}, None, _models(("GEN3", "DUAL")), readings=_CORE_READINGS)
+    dashboard, _ = _capacity({}, None, _models(("GEN4", "DUAL")))
     assert dashboard["capacity_source"] == "default"
-    # A dual Core reads twice that.
-    dashboard, kwh = _capacity({}, None, _models(("GEN3", "DUAL")), readings=[(100, 94.08)] * 3)
-    assert (kwh, dashboard["battery_count"], dashboard["capacity_source"]) == (78.4, 2, "estimated")
 
 
-def test_base_nameplate_wins_over_the_estimate():
+def test_dual_core_is_mapped_from_the_battery_model():
+    dashboard, kwh = _capacity({"battery_capacity": "25 kWh (1 unit)"}, None, _models(("GEN3", "DUAL")))
+    assert (kwh, dashboard["battery_count"], dashboard["capacity_source"]) == (78.4, 2, "model")
+
+
+def test_base_nameplate_wins_over_the_option():
     home = {"product_name": "Base Core", "nameplate_capacity_kwh": 39.2}
-    dashboard, kwh = _capacity({}, None, [], readings=[(100, 30.0)] * 3, home=home)
+    dashboard, kwh = _capacity({"battery_capacity": "25 kWh (1 unit)"}, None, [], home=home)
     assert (kwh, dashboard["battery_count"], dashboard["capacity_source"]) == (39.2, 1, "nameplate")
     assert dashboard["battery_count_source"] == "nameplate"
     assert dashboard["product_name"] == "Base Core"
@@ -675,10 +649,10 @@ def test_unknown_hardware_warning_names_the_source(caplog):
     coordinator = coordinator_mod.BasePowerCoordinator.__new__(coordinator_mod.BasePowerCoordinator)
     gen3 = [{"generation": "GEN3", "variant": "SINGLE"}]
     with caplog.at_level("WARNING"):
-        coordinator._warn_unknown_hardware(None, None, gen3, None, "estimated")
-        coordinator._warn_unknown_hardware(None, None, gen3, None, "estimated")
+        coordinator._warn_unknown_hardware(None, None, gen3, None, "nameplate")
+        coordinator._warn_unknown_hardware(None, None, gen3, None, "nameplate")
         coordinator._warn_unknown_hardware(None, None, gen3, None, "option")
     messages = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert len(messages) == 2
-    assert "estimate from Base's backup time" in messages[0]
+    assert "the size Base reports" in messages[0]
     assert "Battery Capacity option" in messages[1]

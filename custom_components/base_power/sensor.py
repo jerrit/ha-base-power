@@ -290,8 +290,6 @@ SENSORS: tuple[BasePowerSensorDescription, ...] = (
                 "detected_capacity_kwh",
                 "model_capacity_kwh",
                 "nameplate_capacity_kwh",
-                "estimated_usable_kwh",
-                "estimated_capacity_kwh",
                 "product_name",
                 "hardware_sku",
                 "batteries",

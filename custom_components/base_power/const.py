@@ -64,13 +64,14 @@ HARDWARE_SKU_CAPACITY: dict[str, tuple[int, float]] = {
 }
 # Battery models from the site's location, used when the SKU is missing.
 # GEN1 matches the GRO SKUs. GEN3 SINGLE is a Base Core, confirmed by an
-# owner with BASE1_SINGLE (issue #26). GEN3 DUAL is not confirmed yet, so
-# it falls back to the other sources.
+# owner with BASE1_SINGLE (issue #26). GEN3 DUAL is two Cores, the only
+# two-unit Core size. Not confirmed by an owner yet.
 BATTERY_MODEL_CAPACITY: dict[tuple[str, str], tuple[int, float]] = {
     ("GEN1", "SINGLE"): (1, 25),
     ("GEN1", "DUAL"): (2, 50),
     ("GEN1", "WALL"): (1, 20),
     ("GEN3", "SINGLE"): (1, 39.2),
+    ("GEN3", "DUAL"): (2, 78.4),
 }
 
 
@@ -103,20 +104,8 @@ def battery_variant_count(batteries: list[dict[str, str | None]]) -> int | None:
     return sum(units)
 
 
-# Capacity estimate from Base's backup time, for hardware not in the tables
-# above. Base's 750 W backup estimate is usable energy ÷ 0.75 kW.
+# Base's 750 W backup time is usable energy above the reserve ÷ 0.75 kW.
 ESTIMATE_LOAD_KW = 0.75
-# Usable share of the nameplate. Measured on one GRO_SINGLE: 22.5 of 25 kWh.
-ESTIMATE_USABLE_FRACTION = 0.9
-# Readings below this charge are skipped. A small error in a low percent
-# would scale up into a large error in size.
-ESTIMATE_MIN_SOC_PERCENT = 50
-# Median of the last hour of 60-second readings, once there are a few
-ESTIMATE_SAMPLES = 60
-ESTIMATE_MIN_SAMPLES = 3
-# The estimate is used only within this share of a known size. Known sizes
-# are at least 20% apart, so a reading outside this is not trusted.
-ESTIMATE_SNAP_TOLERANCE = 0.12
 # Base's own nameplate (GetHome) must be this close to a known size to
 # borrow that size's unit count.
 NAMEPLATE_MATCH_TOLERANCE = 0.03

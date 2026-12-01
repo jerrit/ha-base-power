@@ -25,7 +25,6 @@ from .api_v2 import (
 )
 from .auth import AuthenticationError, BasePowerAuth
 from .capacity import (
-    CapacityEstimate,
     ReserveEstimate,
     estimate_battery_percent,
     nearest_system,
@@ -67,7 +66,6 @@ _LOGGER = logging.getLogger(__name__)
 
 _SOURCE_TEXT = {
     "nameplate": "the size Base reports for the product",
-    "estimated": "an estimate from Base's backup time",
 }
 
 
@@ -122,7 +120,6 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._snapshot: dict[str, Any] = empty_snapshot()
         self._totals = EnergyTotals()
         self._totals_store: Store | None = None
-        self._capacity_estimate = CapacityEstimate()
         self._reserve = ReserveEstimate()
         self._reserve_store: Store | None = None
         self._reserve_seen_at: Any = None
@@ -228,7 +225,6 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._update_totals()
             if include_fast_on_coordinator_refresh(first):
                 self._grid = await self._async_fetch_grid(self._poll.numeric_id)
-                self._sample_capacity()
             return self._compose()
         except AuthenticationError as err:
             raise ConfigEntryAuthFailed from err
@@ -333,12 +329,6 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         grid = self.api.combine_grid_telemetry(context, voltage)
         grid["voltage_source"] = source
         return grid
-
-    def _sample_capacity(self) -> None:
-        """Add the latest charge and 750 W backup time to the size estimate."""
-        self._capacity_estimate.add(
-            self._grid.get("battery_soc_percent"), self._grid.get("backup_hours_750w")
-        )
 
     def _hold_context(self, context: dict[str, Any]) -> dict[str, Any]:
         """Return the last good context when this one missed and is recent.
@@ -541,10 +531,7 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Battery count and size, from the most reliable source available.
 
         Size: a known SKU, then a known battery model, then Base's nameplate
-        from GetHome, then the estimate from Base's backup time, then the
-        saved option. The settings form pre-fills 25 kWh, so a saved value
-        may never have been chosen on purpose, which is why the estimate
-        ranks above it.
+        from GetHome, then the saved option.
 
         Count: from the SKU or model when known, otherwise from the battery
         types, which give the unit count for any generation.
@@ -556,7 +543,6 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         type_units = battery_variant_count(batteries)
         home = getattr(self._poll, "home", None) or {}
         nameplate = home.get("nameplate_capacity_kwh")
-        estimate = self._capacity_estimate.system(type_units)
 
         if detected is not None:
             (units, kwh), source = detected, "sku"
@@ -567,8 +553,6 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             known = nearest_system(nameplate, tolerance=NAMEPLATE_MATCH_TOLERANCE)
             units = known[0] if known else DEFAULT_BATTERY_COUNT
             kwh, source = nameplate, "nameplate"
-        elif estimate is not None:
-            (units, kwh), source = estimate, "estimated"
         else:
             resolved = resolve_battery_capacity(options.get(CONF_BATTERY_CAPACITY))
             if resolved is not None:
@@ -595,8 +579,6 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "model_capacity_kwh": model[1] if model else None,
             "nameplate_capacity_kwh": nameplate,
             "product_name": home.get("product_name"),
-            "estimated_usable_kwh": self._capacity_estimate.usable_kwh,
-            "estimated_capacity_kwh": estimate[1] if estimate else None,
         }
 
     @staticmethod
@@ -753,7 +735,6 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # longer stops the poll. An empty grid poll stays unknown. Do not
             # keep the previous "grid is up" reading across a miss.
             self._grid = await self._async_fetch_grid(self._poll.numeric_id)
-            self._sample_capacity()
             # Do not use async_set_updated_data here. It restarts the
             # 15-minute refresh timer, and a 60-second poll would keep
             # pushing the usage refresh back so it never runs (issue #13).
