@@ -1,12 +1,10 @@
 """Tiered polling for the Base Power API.
 
-The 60-second tier is ServiceContext and GridStatus. The battery snapshot
-runs every 10 minutes, and on every 60-second poll while something points
-to an outage. The coordinator refresh is the 15-minute usage tier: the v2
-daily overview, with RecentUsage and UsageEnergy only as fallbacks. It does
-not repeat the 60-second calls. Dashboard, Wi-Fi, billing, usage cycles,
-the billing cycle, the location, the daily totals, and the home's battery
-product are the 6-hour tier.
+The 60-second tier is GetServiceStatus and the battery snapshot. The
+coordinator refresh is the 15-minute usage tier: the v2 daily overview. It
+does not repeat the 60-second calls. Dashboard, Wi-Fi, the billing cycle,
+the battery and energy accounts, the location, the daily totals, and the
+home's battery product are the 6-hour tier.
 A 6-hour refresh with a failed call runs again after 15 minutes. Each
 failure in a row doubles that wait, up to the normal 6 hours.
 """
@@ -43,9 +41,6 @@ _LOGGER = logging.getLogger(__name__)
 # MobileGetGridStatus on 2026-11-24; these two replace them.
 FAST_METHODS = ("GetServiceStatus", "GetSnapshot")
 USAGE_METHODS = ("GetDailyOverview",)
-# Called only when the overview fails or is missing that data. Base has
-# retired both, so after the first "unknown method" they are skipped.
-USAGE_FALLBACK_METHODS = ("MobileGetRecentUsage", "MobileGetUsageEnergy")
 SLOW_METHODS = (
     "GetDashboardRoot",
     "ListWifiNetworks",
@@ -109,13 +104,8 @@ class PollState:
         self.energy: dict[str, Any] = _empty_energy()
         # Local midnight (Unix seconds) of the day self.energy belongs to.
         self.energy_day: int | None = None
-        self.billing: dict[str, Any] = {
-            "amount_cents": None,
-            "last_bill_cents": None,
-        }
-        self.cycles: dict[str, Any] = {"account_id": None, "cycle_start": None}
         self.overview: dict[str, Any] = empty_overview()
-        # "overview" or "legacy" for the last 15-minute usage and today's energy
+        # "overview" or "day_start" for the last 15-minute usage and today's energy
         self.usage_source: str | None = None
         self.energy_source: str | None = None
         self.billing_cycle: dict[str, Any] = empty_billing_cycle()
@@ -261,8 +251,6 @@ async def refresh_slow(
             state.wifi = apply_wifi_preference(wifi or _empty_wifi(), preferred_ssid)
 
     kept_pieces: tuple[tuple[str, str, Callable[[], Awaitable[Any]]], ...] = (
-        ("BillingMetadata", "billing", lambda: api.get_billing_metadata(address_id)),
-        ("UsageCycles", "cycles", lambda: api.get_usage_cycles(address_id)),
         ("CurrentBillingCycle", "billing_cycle", lambda: api.get_current_billing_cycle(address_id)),
         ("Battery account", "battery_account", lambda: api.get_battery_account(address_id)),
         ("Energy account", "energy_account", lambda: api.get_energy_account(address_id)),
@@ -308,16 +296,12 @@ async def refresh_usage(
     time_zone: str | None,
     now: datetime | None = None,
 ) -> bool:
-    """Refresh the daily overview. Fall back to the older calls per piece.
+    """Refresh the daily overview.
 
-    Returns True when Base sent new usage or energy data, False when every
-    call failed or came back empty.
-
-    RecentUsage runs only when the overview has no 15-minute samples.
-    UsageEnergy runs only when it has no hourly samples for today.
-    Failures keep the previous data, but never past local midnight: Base
-    posts the first hour of a new day about an hour late, and until then
-    today's energy is 0, not yesterday's total.
+    Returns True when Base sent new data, False when the call failed or came
+    back empty. A failure keeps the previous data, but never past local
+    midnight: Base posts the first hour of a new day about an hour late, and
+    until then today's energy is 0, not yesterday's total.
     """
     day_start = local_day_interval(time_zone, now)[0]
     fresh = False
@@ -338,42 +322,12 @@ async def refresh_usage(
     if home_power:
         state.usage = home_power
         state.usage_source = "overview"
-    else:
-        try:
-            usage = await api.get_recent_usage(address_id)
-        except AuthenticationError:
-            raise
-        except Exception as err:
-            _LOGGER.debug("RecentUsage fetch failed: %s", err)
-        else:
-            if usage:
-                state.usage = usage
-                state.usage_source = "legacy"
-                fresh = True
 
     energy_today = (overview or {}).get("energy_today")
     if energy_today:
         state.energy = energy_today
         state.energy_source = "overview"
         state.energy_day = day_start
-    else:
-        try:
-            energy = await api.get_usage_energy(
-                address_id,
-                numeric_service_location_id=state.numeric_id,
-                time_zone=time_zone,
-            )
-        except AuthenticationError:
-            raise
-        except Exception as err:
-            _LOGGER.debug("UsageEnergy fetch failed: %s", err)
-        else:
-            kept = _keep(state.energy, energy)
-            if kept is energy:
-                state.energy_source = "legacy"
-                state.energy_day = day_start
-                fresh = True
-            state.energy = kept
 
     if state.energy_day is not None and state.energy_day < day_start:
         state.energy = {

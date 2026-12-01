@@ -32,6 +32,7 @@ TO_REDACT = {
     CONF_SITE_LABEL,
     CONF_WIFI_SSID,
     "account_id",
+    "member_account_number",
     "scan",
     "ssid",
     "wifi_ssid",

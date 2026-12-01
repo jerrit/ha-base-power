@@ -21,13 +21,12 @@ def _sensor_module():
     return importlib.import_module("custom_components.base_power.sensor")
 
 
-def _data(energy_service, *, has_solar=False, last_bill=None, legacy_last_bill=None, cost=None, grid=None):
+def _data(energy_service, *, has_solar=False, last_bill=None, cost=None, grid=None):
     return {
         "grid": grid or {},
         "dashboard": {"has_solar": has_solar},
         "derived": {"home_usage_total_kwh": 12.5, "solar_total_kwh": 1.0},
         "energy": {},
-        "billing": {"amount_cents": 999, "last_bill_cents": legacy_last_bill, "due_date": None},
         "energy_account": {"last_bill_amount_cents": last_bill},
         "billing_cycle": {},
         "overview": {"cost_today_cents": cost},
@@ -91,13 +90,10 @@ BILLING = {"bill_amount", "bill_due_date", "energy_cost_today", "cycle_net_accru
            "cycle_projected_charges_cents", "cycle_solar_credit_cents"}
 
 
-def test_last_bill_prefers_the_newer_api_then_the_older_call():
-    entities, _ = _setup(_data("active", last_bill=18853, legacy_last_bill=100))
+def test_last_bill_comes_from_the_energy_account():
+    entities, _ = _setup(_data("active", last_bill=18853))
     assert entities["bill_amount"].native_value == 188.53
     assert entities["bill_amount"].name == "Last Bill Amount"
-    entities, _ = _setup(_data("active", legacy_last_bill=33840))
-    assert entities["bill_amount"].native_value == 338.40
-    # Spend so far (amount_cents) is Bill to Date, not the last bill.
     entities, _ = _setup(_data("active"))
     assert entities["bill_amount"].native_value is None
 

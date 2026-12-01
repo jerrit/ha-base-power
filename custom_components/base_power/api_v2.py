@@ -687,12 +687,14 @@ def empty_energy_account() -> dict[str, Any]:
         "last_bill_amount_cents": None,
         "next_bill_date": None,
         "next_autopay_date": None,
+        "member_account_number": None,
     }
 
 
 def parse_energy_account(data: bytes) -> dict[str, Any]:
     """Parse ListAccountsResponse and read the energy account's summary.
 
+    member_account_number (2) is the account number the Base app shows.
     accounts (1, repeated AccountSummary): 1 account_type, 4 last bill
     amount cents, 5 outstanding balance cents, 7 next autopay date, 8 next bill date, 10 oldest open
     obligation {3 original amount cents, 4 due_at, 7 past_due}. Timestamps
@@ -701,6 +703,9 @@ def parse_energy_account(data: bytes) -> dict[str, Any]:
     owed, so due_at stays None.
     """
     result = empty_energy_account()
+    for field_num, kind, value in _iter_fields(data):
+        if field_num == 2 and kind == "bytes":
+            result["member_account_number"] = value.decode("utf-8", errors="replace") or None
     for field_num, kind, summary in _iter_fields(data):
         if field_num != 1 or kind != "bytes":
             continue

@@ -237,7 +237,7 @@ def test_recent_grid_voltage_uses_the_latest_sample():
 def test_recent_grid_voltage_ignores_a_stale_latest_sample():
     # During an outage an old 240 V sample must not read as grid up.
     body = msg(1, ts(1, 1000) + dbl(2, 240.0))
-    stale = v2.parse_recent_grid_voltage(body, now=1000 + 16 * 60)
+    stale = v2.parse_recent_grid_voltage(body, now=1000 + 11 * 60)
     assert stale["available"] is False
     assert stale["voltage_volts"] is None
     assert stale["voltage_samples"] == 1
@@ -317,7 +317,7 @@ def test_paid_up_energy_account_has_no_due_date():
 def test_no_energy_account_is_all_unknown():
     # A battery-only home, like a reply seen live: one battery summary.
     parsed = v2.parse_energy_account(_summary(v2.ACCOUNT_TYPE_BATTERY, num(9, 1)) + msg(2, b"m"))
-    assert parsed == v2.empty_energy_account()
+    assert parsed == {**v2.empty_energy_account(), "member_account_number": "m"}
     assert v2.parse_energy_account(b"") == v2.empty_energy_account()
 
 
@@ -449,15 +449,6 @@ def test_overview_hours_keep_the_late_hour_from_yesterday():
         {"start": start - 3600, "home_kwh": 1.3, "solar_kwh": 0.2},
         {"start": start, "home_kwh": 0.7, "solar_kwh": 0.0},
     ]
-
-
-def test_legacy_billing_reads_last_bill_next_to_spend_so_far():
-    api = _api_module
-    parsed = api.BasePowerApiClient._parse_billing_metadata(
-        bytes.fromhex("0a0a080210a5930118b0880212020802")
-    )
-    assert parsed["amount_cents"] == 18853
-    assert parsed["last_bill_cents"] == 33840
 
 
 # --- added with the November 2026 schema review --------------------------------

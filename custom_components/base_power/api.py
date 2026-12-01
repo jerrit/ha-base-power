@@ -196,29 +196,6 @@ def local_day_interval(
     return int(start.timestamp()), int(end.timestamp())
 
 
-def _sum_local_day(
-    samples: list[float], stamps: list[int | None], start: int, end: int
-) -> float | None:
-    """Sum samples whose timestamps fall in ``[start, end)``.
-
-    A length mismatch or a non-finite sample is malformed and returns None.
-    Zero is a real reading when at least one sample is inside the window.
-    """
-    if not samples or len(samples) != len(stamps):
-        return None
-    total = 0.0
-    seen = False
-    for sample, stamp in zip(samples, stamps, strict=True):
-        if stamp is None or not math.isfinite(sample):
-            return None
-        if start <= stamp < end:
-            total += float(sample)
-            seen = True
-    if not seen:
-        return None
-    return round(total, 3)
-
-
 def summarize_recent_usage(
     points: list[dict[str, Any]],
     time_zone: str | None,
@@ -340,16 +317,6 @@ def _iter_fields(data: bytes):
             offset = _skip_field(data, offset, wire_type)
 
 
-def _packed_floats(blob: bytes) -> list[float]:
-    """Decode a packed repeated float32."""
-    if not blob or len(blob) % 4:
-        return []
-    return [
-        struct.unpack("<f", blob[index : index + 4])[0]
-        for index in range(0, len(blob), 4)
-    ]
-
-
 def _parse_first_location_id(data: bytes) -> str | None:
     """First address id in MobileGetAvailableLocations.
 
@@ -390,7 +357,7 @@ class BasePowerApiClient:
         self._session = session
         self._token_provider = token_provider
         self._jwt: str | None = None
-        # Methods Base answered with "unknown method". They are not called
+        # Methods Base retired (status 12) or removed (HTTP 404). They are not called
         # again until Home Assistant restarts.
         self._retired: set[str] = set()
 
@@ -404,8 +371,8 @@ class BasePowerApiClient:
     ) -> list[dict[str, str]]:
         """List the account's sites for setup.
 
-        Tries the newer LocationsService/ListLocations first, then the older
-        MobileGetAvailableLocations. Returns [] when neither finds a site.
+        Tries LocationsService/ListLocations first, then GetAvailableLocations.
+        Returns [] when neither finds a site.
         """
         from . import api_v2  # api_v2 imports this module, so import late
 
@@ -430,23 +397,15 @@ class BasePowerApiClient:
     async def async_discover_location_id(
         session: aiohttp.ClientSession, jwt: str
     ) -> str | None:
-        """Find the first site with GetAvailableLocations.
-
-        MobileGetAvailableLocations, retired in November 2026, is the
-        fallback. Both replies have the same shape.
-        """
+        """Find the first site with GetAvailableLocations."""
         client = BasePowerApiClient(session)
         client.set_jwt(jwt)
-        for method in ("GetAvailableLocations", "MobileGetAvailableLocations"):
-            try:
-                data, ok = await client._invoke(method, optional=True)
-            except Exception:
-                _LOGGER.debug("%s request failed", method, exc_info=True)
-                continue
-            location_id = _parse_first_location_id(data) if ok else None
-            if location_id:
-                return location_id
-        return None
+        try:
+            data, ok = await client._invoke("GetAvailableLocations", optional=True)
+        except Exception:
+            _LOGGER.debug("GetAvailableLocations request failed", exc_info=True)
+            return None
+        return _parse_first_location_id(data) if ok else None
 
     async def _call(
         self,
@@ -507,13 +466,15 @@ class BasePowerApiClient:
                 continue
             break
 
-        if grpc_status == GRPC_UNIMPLEMENTED:
+        # Base answers a retired method with status 12, and a removed one
+        # with HTTP 404. Either way, stop calling it.
+        if grpc_status == GRPC_UNIMPLEMENTED or http_status == 404:
             self._retired.add(url)
             _LOGGER.warning(
                 "Base no longer offers %s (%s). The integration uses the newer "
                 "call where there is one and stops calling this one",
                 method,
-                grpc_message or "unknown method",
+                grpc_message or ("unknown method" if http_status == 200 else f"HTTP {http_status}"),
             )
             return b"", False
         if grpc_status and grpc_status != "0":
@@ -532,17 +493,10 @@ class BasePowerApiClient:
         return data, True
 
     async def get_dashboard_root(self, service_location_id: str) -> dict[str, Any]:
-        """Get dashboard root data, including the numeric service location id.
-
-        GetDashboardRoot replaced MobileGetDashboardRoot in November 2026.
-        The older call is the fallback and is skipped once Base retires it.
-        """
+        """Get dashboard root data, including the numeric service location id."""
         payload = _encode_service_location_request(service_location_id)
         data, ok = await self._invoke("GetDashboardRoot", payload, optional=True)
-        if ok and data:
-            return self._parse_get_dashboard_root(data)
-        data = await self._call("MobileGetDashboardRoot", payload, optional=True)
-        return self._parse_dashboard_root(data)
+        return self._parse_get_dashboard_root(data if ok else b"")
 
     async def get_service_status(self, service_location_id: int) -> dict[str, Any]:
         """Grid voltage, outage flag, and gateway link for the numeric site id."""
@@ -551,11 +505,7 @@ class BasePowerApiClient:
         return self._parse_service_status(data if ok else b"")
 
     async def get_battery_wifi_networks(self, address_id: str) -> dict[str, Any]:
-        """Wi-Fi networks the battery sees, with signal strength.
-
-        v2 ListWifiNetworks replaced MobileGetWifiMetrics and has the same
-        reply shape. The older call is the fallback.
-        """
+        """Wi-Fi networks the battery sees, with signal strength."""
         from . import api_v2
 
         payload = _encode_service_location_request(address_id)
@@ -565,82 +515,7 @@ class BasePowerApiClient:
             optional=True,
             service=f"{api_v2.V2_PACKAGE}.BatteryService",
         )
-        if ok and data:
-            return self._parse_wifi_metrics(data)
-        return await self.get_wifi_metrics(address_id)
-
-    async def get_recent_usage(self, service_location_id: str) -> list[dict[str, Any]]:
-        """Get recent 15-min interval usage. The address string is the site id."""
-        payload = _encode_service_location_request(service_location_id)
-        data = await self._call("MobileGetRecentUsage", payload)
-        return self._parse_recent_usage(data)
-
-    async def get_usage_energy(
-        self,
-        service_location_id: str,
-        numeric_service_location_id: int | None = None,
-        time_zone: str | None = None,
-        now: datetime | None = None,
-    ) -> dict[str, Any]:
-        """Get today's grid and solar kWh.
-
-        Only this RPC takes the numeric service location id. The server
-        ignores interval fields, so the body is field 1 alone. A missing id
-        or a failed call uses the address string. An empty success does not
-        retry: that address call is empty too.
-        """
-        numeric_id = _numeric_location_id(numeric_service_location_id)
-        if numeric_id is not None:
-            payload = _encode_int_service_location(numeric_id)
-            _LOGGER.debug(
-                "MobileGetUsageEnergy request using=numeric "
-                "numeric_service_location_id=%s payload=%s",
-                numeric_id,
-                payload.hex(),
-            )
-            try:
-                raw, ok = await self._invoke(
-                    "MobileGetUsageEnergy", payload, optional=True
-                )
-            except Exception as err:
-                _LOGGER.debug(
-                    "MobileGetUsageEnergy numeric request failed (%s); "
-                    "falling back to address id",
-                    err,
-                )
-            else:
-                if ok:
-                    return self._parse_usage_energy(raw, time_zone=time_zone, now=now)
-                _LOGGER.debug(
-                    "MobileGetUsageEnergy numeric request failed; "
-                    "falling back to address id"
-                )
-        else:
-            _LOGGER.debug(
-                "MobileGetUsageEnergy numeric service location id unavailable; "
-                "falling back to address id"
-            )
-        payload = _encode_service_location_request(service_location_id)
-        raw = await self._call("MobileGetUsageEnergy", payload, optional=True)
-        return self._parse_usage_energy(raw, time_zone=time_zone, now=now)
-
-    async def get_billing_metadata(self, service_location_id: str) -> dict[str, Any]:
-        """Get billing info. The address string is the site id."""
-        payload = _encode_service_location_request(service_location_id)
-        data = await self._call("MobileGetBillingMetadata", payload, optional=True)
-        return self._parse_billing_metadata(data)
-
-    async def get_wifi_metrics(self, service_location_id: str) -> dict[str, Any]:
-        """Get battery WiFi metrics. The address string is the site id."""
-        payload = _encode_service_location_request(service_location_id)
-        data = await self._call("MobileGetWifiMetrics", payload, optional=True)
-        return self._parse_wifi_metrics(data)
-
-    async def get_usage_cycles(self, service_location_id: str) -> dict[str, Any]:
-        """Get usage cycles and the account id. The address string is the site id."""
-        payload = _encode_service_location_request(service_location_id)
-        data = await self._call("MobileGetUsageCycles", payload, optional=True)
-        return self._parse_usage_cycles(data)
+        return self._parse_wifi_metrics(data if ok else b"")
 
     async def get_battery_snapshot(self, address_id: str) -> dict[str, Any]:
         """Battery mode (on grid, outage, overcurrent), power flow, and backup hours."""
@@ -753,51 +628,12 @@ class BasePowerApiClient:
         return api_v2.parse_current_billing_cycle(data)
 
     @staticmethod
-    def _parse_dashboard_root(data: bytes) -> dict[str, Any]:
-        """Parse MobileGetDashboardRoot.
-
-        address (2) → timezoneIdentifier (9). battery (3) → status (2),
-        hasSolar (3), upcomingServiceDate (5). serviceLocationId (7) is the
-        numeric id that the grid and service-context calls need.
-        """
-        result: dict[str, Any] = {
-            "service_location_id": None,
-            "battery_status": 0,
-            "has_solar": False,
-            "time_zone": None,
-            "upcoming_service_at": None,
-        }
-        for field_num, kind, value in _iter_fields(data):
-            if field_num == 7 and kind == "varint":
-                result["service_location_id"] = value
-            elif field_num == 2 and kind == "bytes":
-                for sub_num, sub_kind, sub_value in _iter_fields(value):
-                    if sub_num == 9 and sub_kind == "bytes":
-                        result["time_zone"] = _text(sub_value)
-            elif field_num == 3 and kind == "bytes":
-                for sub_num, sub_kind, sub_value in _iter_fields(value):
-                    if sub_num == 2 and sub_kind == "varint":
-                        result["battery_status"] = sub_value
-                    elif sub_num == 3 and sub_kind == "varint":
-                        result["has_solar"] = bool(sub_value)
-                    elif sub_num == 5 and sub_kind == "bytes":
-                        result["upcoming_service_at"] = _timestamp_seconds(sub_value)
-        _LOGGER.debug(
-            "DashboardRoot parsed: status=%s has_solar=%s has_id=%s",
-            result["battery_status"],
-            result["has_solar"],
-            result["service_location_id"] is not None,
-        )
-        return result
-
-    @staticmethod
     def _parse_get_dashboard_root(data: bytes) -> dict[str, Any]:
         """Parse GetDashboardRoot, which wraps everything in dashboardRoot (1).
 
         dashboardRoot → serviceLocation (1) {1 id, 6 hasSolar}, address (5)
         {9 timezoneIdentifier}, battery (10) {2 status, 3 hasSolar,
-        5 upcomingServiceDate}. The result has the same keys as
-        _parse_dashboard_root.
+        5 upcomingServiceDate}.
         """
         result: dict[str, Any] = {
             "service_location_id": None,
@@ -890,37 +726,6 @@ class BasePowerApiClient:
         return context
 
     @staticmethod
-    def _parse_recent_usage(data: bytes) -> list[dict[str, Any]]:
-        """Parse MobileGetRecentUsage.
-
-        power_level_data (1, repeated) → time (1, Timestamp),
-        power_to_home_kw (2, float). The float is average kW over the 15
-        minutes, not kWh. Energy for the interval is kW / 4. Proto3 leaves
-        out a 0.0 float, so a point without field 2 is a real 0 kW.
-        """
-        points: list[dict[str, Any]] = []
-        for field_num, kind, value in _iter_fields(data):
-            if field_num != 1 or kind != "bytes":
-                continue
-            stamp: int | None = None
-            kw = 0.0
-            for sub_num, sub_kind, sub_value in _iter_fields(value):
-                if sub_num == 1 and sub_kind == "bytes":
-                    stamp = _timestamp_seconds(sub_value)
-                elif sub_num == 2 and sub_kind == "float":
-                    kw = sub_value
-            if stamp is None or not math.isfinite(kw):
-                continue
-            points.append(
-                {
-                    "timestamp": stamp,
-                    "kwh": round(kw / 4, 3),
-                    "watts": round(kw * 1000),
-                }
-            )
-        return points
-
-    @staticmethod
     def _parse_wifi_metrics(data: bytes) -> dict[str, Any]:
         """Parse MobileGetWifiMetrics.
 
@@ -955,54 +760,6 @@ class BasePowerApiClient:
             elif field_num == 2 and kind == "bytes":
                 result["last_updated"] = _timestamp_seconds(value)
         _LOGGER.debug("WifiMetrics: %d networks", len(result["scan"]))
-        return result
-
-    @staticmethod
-    def _parse_usage_cycles(
-        data: bytes, now: datetime | None = None
-    ) -> dict[str, Any]:
-        """Parse the account id and the latest billing cycle that has already started.
-
-        Field 1 repeats a cycle whose field 2 and field 3 are start and end
-        timestamps. The open cycle's end is the server clock at request time,
-        so it is already in the past by the time the reply is parsed. The
-        current cycle is the latest start at or before ``now``; its end is
-        ignored. Field 2 at the top level is accountId. Lengths use
-        varints, so an entry longer than 127 bytes still parses.
-        ``cycle_start`` is that Unix second, or None.
-        """
-        result: dict[str, Any] = {"account_id": None, "cycle_start": None}
-        if not data:
-            return result
-
-        cycles: list[tuple[int, int | None]] = []
-        for field_num, kind, value in _iter_fields(data):
-            if field_num == 2 and kind == "bytes" and result["account_id"] is None:
-                try:
-                    text = value.decode("utf-8")
-                except UnicodeDecodeError:
-                    text = ""
-                if text and text.isprintable():
-                    result["account_id"] = text
-            elif field_num == 1 and kind == "bytes":
-                start: int | None = None
-                end: int | None = None
-                for sub_field, sub_kind, sub_value in _iter_fields(value):
-                    if sub_kind != "bytes" or sub_field not in (2, 3):
-                        continue
-                    stamp = _timestamp_seconds(sub_value)
-                    if sub_field == 2:
-                        start = stamp
-                    else:
-                        end = stamp
-                if start is not None:
-                    cycles.append((start, end))
-
-        moment = int((now or datetime.now(UTC)).timestamp())
-        current = max((start for start, _end in cycles if start <= moment), default=None)
-        result["cycle_start"] = current
-        if current is not None:
-            _LOGGER.debug("UsageCycles current cycle_start=%s", current)
         return result
 
     @staticmethod
@@ -1090,81 +847,3 @@ class BasePowerApiClient:
         if volts < GRID_COLLAPSED_VOLTS:
             return False
         return None
-
-    @staticmethod
-    def _parse_usage_energy(
-        data: bytes, time_zone: str | None = None, now: datetime | None = None
-    ) -> dict[str, Any]:
-        """Parse MobileGetUsageEnergy.
-
-        The body is one rolling day of hourly samples, not three totals.
-        Field 2 is packed float32 home/grid kWh. Field 4 is packed float32
-        solar kWh. Field 5 repeats the hour start as a Timestamp. Samples at
-        or after local midnight, and before the next one, are summed. Battery
-        energy is not in this message. A missing or mismatched series stays
-        None. A summed zero is kept.
-        """
-        result: dict[str, Any] = {
-            "grid_to_home_kwh": None,
-            "solar_to_home_kwh": None,
-            "battery_to_home_kwh": None,
-        }
-        if not data:
-            return result
-
-        grid: list[float] = []
-        solar: list[float] | None = None
-        stamps: list[int | None] = []
-        solar_seen = False
-        for field_num, kind, value in _iter_fields(data):
-            if field_num == 2 and kind == "bytes":
-                grid.extend(_packed_floats(value))
-            elif field_num == 2 and kind == "float":
-                grid.append(value)
-            elif field_num == 4 and kind == "bytes":
-                solar_seen = True
-                if solar is None:
-                    solar = []
-                solar.extend(_packed_floats(value))
-            elif field_num == 4 and kind == "float":
-                solar_seen = True
-                if solar is None:
-                    solar = []
-                solar.append(value)
-            elif field_num == 5 and kind == "bytes":
-                stamps.append(_timestamp_seconds(value))
-
-        start, end = local_day_interval(time_zone, now)
-        result["grid_to_home_kwh"] = _sum_local_day(grid, stamps, start, end)
-        if solar_seen:
-            result["solar_to_home_kwh"] = _sum_local_day(solar or [], stamps, start, end)
-        _LOGGER.debug(
-            "UsageEnergy parsed: %s hours=%s day_start=%s day_end=%s",
-            result,
-            len(stamps),
-            start,
-            end,
-        )
-        return result
-
-    @staticmethod
-    def _parse_billing_metadata(data: bytes) -> dict[str, Any]:
-        """Parse MobileGetBillingMetadata.
-
-        rep (1) → activeSpendCents (2), lastBillAmountCents (3). For example
-        0a0a080210a5930118b0880212020802 is $188.53 spent so far and a last
-        bill of $338.40. The message has no due date. That comes from the
-        newer ListAccounts call.
-        """
-        result: dict[str, Any] = {"amount_cents": None, "last_bill_cents": None}
-        for field_num, kind, value in _iter_fields(data):
-            if field_num != 1 or kind != "bytes":
-                continue
-            for sub_num, sub_kind, sub_value in _iter_fields(value):
-                if sub_kind != "varint":
-                    continue
-                if sub_num == 2:
-                    result["amount_cents"] = sub_value
-                elif sub_num == 3:
-                    result["last_bill_cents"] = sub_value
-        return result

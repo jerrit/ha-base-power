@@ -44,7 +44,7 @@ Unofficial Home Assistant integration for [Base Power](https://basepowercompany.
 - **Battery Connectivity** — Whether the gateway is connected
 - **Billing** — Bill amount and due date when the account returns them
 
-Home Usage Today, Solar to Home, and Daily Total (Home Usage) use today's hourly samples from the v2 daily overview (`GetDailyOverview`, which takes the address string). `MobileGetUsageEnergy`, which takes the numeric service location id, runs only when the overview fails or has no hourly samples for today. Daily Total (Home Usage) is the same home load sum. Battery to Home is 0 when the 24-hour mix shows no battery energy, and unknown otherwise, because Base does not split battery energy by day. Recent usage, billing, cycles, and Wi-Fi keep the address string. Grid amps are ``power_from_grid_kw * 1000 / voltage`` when both are present. A negative value is export. The daily average grid interval is today's usage total divided by the number of 15-minute intervals.
+Home Usage Today, Solar to Home, and Daily Total (Home Usage) use today's hourly samples from the v2 daily overview (`GetDailyOverview`, which takes the address string). Until Base posts the first hour of a new day, today's energy is 0. Daily Total (Home Usage) is the same home load sum. Battery to Home is 0 when the 24-hour mix shows no battery energy, and unknown otherwise, because Base does not split battery energy by day. Grid amps are ``power_from_grid_kw * 1000 / voltage`` when both are present. A negative value is export. The daily average grid interval is today's usage total divided by the number of 15-minute intervals.
 
 ## Installation
 
@@ -157,7 +157,7 @@ The 24-hour sensors are a sliding window, so they have no state class and do not
 | Next Service Visit | The next service visit Base has scheduled. Unknown when none is planned | time |
 | Last Bill Amount | Amount of your last energy bill. Before 1.14 this was named Bill Amount and showed spend so far, the same as Bill to Date | USD |
 | Bill Due Date | Due date of the oldest unpaid energy bill. Unknown when nothing is owed or Base doesn't bill you for energy. Attributes show `amount_due`, `past_due`, `outstanding_balance`, `next_bill_date`, and `next_autopay_date` | date |
-| Account ID | Base's account id for the site. Named Asset ID before 1.14 | — |
+| Account ID | The member account number the Base app shows, from `ListAccounts`. Named Asset ID before 1.14 | — |
 
 ## Energy Dashboard
 
@@ -226,7 +226,7 @@ Confirm the sensors below after restarting Home Assistant. A passing check with 
 - **Battery Charging while full.** A flat 100% reads off. Confirmed on the development account.
 - **Bill Due Date.** Compare with the due date in the Base app. Unknown is correct when the bill is paid. `due_at_utc` shows the raw time Base sent, useful if the date looks a day off.
 - **Last Bill Amount.** Compare with your last Base invoice. Empty on plans without energy billing.
-- **Grid to Home and Solar to Home.** `MobileGetUsageEnergy` uses the numeric service location id and no time fields. `UsageEnergy parsed` should show today's summed grid and solar kWh. Battery to Home stays unknown. A missing series stays unknown.
+- **Grid to Home and Solar to Home.** These come from `GetDailyOverview`'s hourly samples for today. Battery to Home is 0 when the 24-hour mix shows no battery energy, and unknown otherwise.
 - **Daily Total Energy.** It sums 15-minute samples from local midnight onward. Each sample is average kW divided by 4. The previous 24-hour sum was about four times too large.
 - **Daily Total (Home Usage).** Same value as Home Usage Today. Unknown when that sum is missing.
 - **Daily Average Grid Interval.** Today's usage total divided by the number of 15-minute intervals today. Unknown when today has no intervals.

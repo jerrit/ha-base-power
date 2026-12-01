@@ -293,19 +293,34 @@ def test_reserve_round_trips_and_rejects_bad_saved_data():
 
 async def test_a_retired_method_warns_once_and_is_not_called_again(hass, aioclient_mock, caplog):
     aioclient_mock.post(
-        f"{LEGACY}/MobileGetWifiMetrics",
-        content=_grpc(status="12", text="unknown method MobileGetWifiMetrics"),
+        f"{V2_BATTERY}/ListWifiNetworks",
+        content=_grpc(status="12", text="unknown method ListWifiNetworks"),
     )
     client = BasePowerApiClient(async_get_clientsession(hass))
     client.set_jwt("jwt")
     with caplog.at_level("WARNING"):
-        first = await client.get_wifi_metrics("loc-1")
-        second = await client.get_wifi_metrics("loc-1")
+        first = await client.get_battery_wifi_networks("loc-1")
+        second = await client.get_battery_wifi_networks("loc-1")
     assert first["scan"] == {} and second["scan"] == {}
     assert aioclient_mock.call_count == 1
     warnings = [r for r in caplog.records if r.levelname == "WARNING"]
     assert len(warnings) == 1
-    assert "MobileGetWifiMetrics" in warnings[0].getMessage()
+    assert "ListWifiNetworks" in warnings[0].getMessage()
+
+
+async def test_a_removed_method_http_404_is_not_called_again(hass, aioclient_mock, caplog):
+    """Base answers a method it removed entirely with HTTP 404, not status 12."""
+    aioclient_mock.post(f"{LEGACY}/GetDashboardRoot", status=404, text="404 page not found")
+    client = BasePowerApiClient(async_get_clientsession(hass))
+    client.set_jwt("jwt")
+    with caplog.at_level("WARNING"):
+        first = await client.get_dashboard_root("loc-1")
+        second = await client.get_dashboard_root("loc-1")
+    assert first["service_location_id"] is None and second["service_location_id"] is None
+    assert aioclient_mock.call_count == 1
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "GetDashboardRoot" in warnings[0] and "HTTP 404" in warnings[0]
 
 
 async def test_dashboard_root_uses_the_new_call(hass, aioclient_mock):
@@ -315,14 +330,6 @@ async def test_dashboard_root_uses_the_new_call(hass, aioclient_mock):
     parsed = await client.get_dashboard_root("loc-1")
     assert parsed["service_location_id"] == 99
     assert aioclient_mock.call_count == 1
-
-
-async def test_dashboard_root_falls_back_to_the_older_call(hass, aioclient_mock):
-    aioclient_mock.post(f"{LEGACY}/GetDashboardRoot", content=_grpc(status="12"))
-    aioclient_mock.post(f"{LEGACY}/MobileGetDashboardRoot", content=_grpc(_int(7, 55)))
-    client = BasePowerApiClient(async_get_clientsession(hass))
-    client.set_jwt("jwt")
-    assert (await client.get_dashboard_root("loc-1"))["service_location_id"] == 55
 
 
 async def test_wifi_scan_uses_the_v2_call(hass, aioclient_mock):

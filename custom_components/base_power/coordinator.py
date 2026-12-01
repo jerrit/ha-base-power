@@ -718,8 +718,6 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "grid": grid,
             "wifi": wifi,
             "energy": energy,
-            "billing": self._poll.billing,
-            "cycles": self._poll.cycles,
             "derived": derived,
             "snapshot": snapshot,
             "overview": overview,

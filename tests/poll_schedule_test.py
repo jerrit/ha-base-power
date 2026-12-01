@@ -48,24 +48,6 @@ class RecordingApi:
     async def get_battery_wifi_networks(self, address):
         return await self._hit("ListWifiNetworks", {"scan": {"Home": 40}})
 
-    async def get_billing_metadata(self, address):
-        return await self._hit("MobileGetBillingMetadata", {"amount_cents": 10, "last_bill_cents": None})
-
-    async def get_usage_cycles(self, address):
-        return await self._hit("MobileGetUsageCycles", {"account_id": "asset-1", "cycle_start": 10})
-
-    async def get_recent_usage(self, address):
-        return await self._hit(
-            "MobileGetRecentUsage",
-            [{"timestamp": 1, "kwh": 1.5, "watts": 1000}],
-        )
-
-    async def get_usage_energy(self, address, numeric_service_location_id=None, time_zone=None):
-        return await self._hit(
-            "MobileGetUsageEnergy",
-            {"grid_to_home_kwh": 4.0, "solar_to_home_kwh": 0.0, "battery_to_home_kwh": None},
-        )
-
     async def get_service_status(self, numeric_id):
         return await self._hit("GetServiceStatus", {"voltage_volts": 245.0})
 
@@ -186,14 +168,11 @@ def test_failed_slow_tier_keeps_cache_and_does_not_block_fast_calls():
         "solar_to_home_kwh": 0.0,
         "battery_to_home_kwh": None,
     }
-    state.billing = {"amount_cents": 100, "last_bill_cents": None}
     state.wifi = {"scan": {"Home": 10}, "ssid": "Home", "signal": 10, "connected": True}
 
     api = RecordingApi(
         fail=set(SLOW_METHODS)
         | set(USAGE_METHODS)
-        | set(_poll.USAGE_FALLBACK_METHODS)
-        | {"MobileGetBillingMetadata", "MobileGetUsageCycles"}
     )
 
     async def check() -> None:
@@ -206,7 +185,6 @@ def test_failed_slow_tier_keeps_cache_and_does_not_block_fast_calls():
     assert state.numeric_id == 9
     assert state.usage[0]["kwh"] == 2.0
     assert state.energy["grid_to_home_kwh"] == 3.0
-    assert state.billing["amount_cents"] == 100
     assert state.wifi["ssid"] == "Home"
     assert state.location["available"] is False
     assert api.calls[-2:] == ["GetServiceStatus", "GetSnapshot"]
@@ -246,18 +224,6 @@ def test_empty_usage_poll_does_not_replace_a_saved_series():
             self.calls.append("GetDailyOverview")
             return {"available": True, "home_power": [], "energy_today": None}
 
-        async def get_recent_usage(self, address):
-            self.calls.append("MobileGetRecentUsage")
-            return []
-
-        async def get_usage_energy(self, address, numeric_service_location_id=None, time_zone=None):
-            self.calls.append("MobileGetUsageEnergy")
-            return {
-                "grid_to_home_kwh": None,
-                "solar_to_home_kwh": None,
-                "battery_to_home_kwh": None,
-            }
-
     _run(refresh_usage(EmptyApi(), state, "loc-1", "UTC"))
     assert state.usage[0]["kwh"] == 1.25
     assert state.energy["grid_to_home_kwh"] == 6.0
@@ -280,7 +246,7 @@ def _overview(home_power=None, energy_today=None, available=True):
             "home_power": home_power or [], "energy_today": energy_today}
 
 
-def test_overview_supplies_usage_and_energy_without_legacy_calls():
+def test_overview_supplies_usage_and_energy():
     state = PollState()
     energy = {"grid_to_home_kwh": 6.811, "solar_to_home_kwh": 0.0, "battery_to_home_kwh": None}
     api = OverviewApi(_overview([{"timestamp": 5, "kwh": 0.2, "watts": 800}], energy))
@@ -289,31 +255,6 @@ def test_overview_supplies_usage_and_energy_without_legacy_calls():
     assert state.usage == [{"timestamp": 5, "kwh": 0.2, "watts": 800}]
     assert state.energy == energy
     assert (state.usage_source, state.energy_source) == ("overview", "overview")
-
-
-def test_failed_overview_falls_back_to_both_legacy_calls():
-    state = PollState()
-    api = OverviewApi(_overview(), fail={"GetDailyOverview"})
-    _run(refresh_usage(api, state, "loc-1", "UTC"))
-    assert api.calls == ["GetDailyOverview", "MobileGetRecentUsage", "MobileGetUsageEnergy"]
-    assert state.usage[0]["kwh"] == 1.5
-    assert state.energy["grid_to_home_kwh"] == 4.0
-    assert (state.usage_source, state.energy_source) == ("legacy", "legacy")
-
-
-def test_missing_pieces_fall_back_one_at_a_time():
-    energy = {"grid_to_home_kwh": 2.0, "solar_to_home_kwh": 0.0, "battery_to_home_kwh": None}
-    no_usage = OverviewApi(_overview(None, energy))
-    state = PollState()
-    _run(refresh_usage(no_usage, state, "loc-1", "UTC"))
-    assert no_usage.calls == ["GetDailyOverview", "MobileGetRecentUsage"]
-    assert (state.usage_source, state.energy_source) == ("legacy", "overview")
-
-    no_energy = OverviewApi(_overview([{"timestamp": 5, "kwh": 0.2, "watts": 800}], None))
-    state = PollState()
-    _run(refresh_usage(no_energy, state, "loc-1", "UTC"))
-    assert no_energy.calls == ["GetDailyOverview", "MobileGetUsageEnergy"]
-    assert (state.usage_source, state.energy_source) == ("overview", "legacy")
 
 
 def test_unavailable_overview_does_not_replace_the_saved_overview():
@@ -328,13 +269,10 @@ def test_all_usage_sources_failing_keeps_the_previous_data():
     state = PollState()
     state.usage = [{"timestamp": 1, "kwh": 2.0, "watts": 800}]
     state.energy = {"grid_to_home_kwh": 3.0, "solar_to_home_kwh": 0.0, "battery_to_home_kwh": None}
-    api = OverviewApi(_overview(), fail={"GetDailyOverview", *USAGE_FALLBACK_METHODS_ALL})
+    api = OverviewApi(_overview(), fail={"GetDailyOverview"})
     _run(refresh_usage(api, state, "loc-1", "UTC"))
     assert state.usage[0]["kwh"] == 2.0
     assert state.energy["grid_to_home_kwh"] == 3.0
-
-
-USAGE_FALLBACK_METHODS_ALL = _poll.USAGE_FALLBACK_METHODS
 
 
 def test_slow_tier_reads_the_battery_sku():
@@ -379,11 +317,7 @@ def _at(hour, minute, day=5):
 
 
 class NoTodayApi(OverviewApi):
-    """Overview works but has no hours for today. The older call has none either."""
-
-    async def get_usage_energy(self, address, numeric_service_location_id=None, time_zone=None):
-        return await self._hit("MobileGetUsageEnergy", {
-            "grid_to_home_kwh": None, "solar_to_home_kwh": None, "battery_to_home_kwh": None})
+    """Overview works but has no hours for today."""
 
 
 def test_todays_energy_starts_at_zero_after_midnight():

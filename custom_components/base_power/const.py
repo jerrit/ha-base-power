@@ -12,18 +12,15 @@ CLERK_DOMAIN = "https://clerk.basepowercompany.com"
 CLERK_JS_VERSION = "5"
 
 # Polling intervals (seconds).
-# Steady state is about 132 calls/hour:
-#   every 60 s, ServiceContext + GridStatus (120/hour)
-#   every 10 min, the v2 battery snapshot (6/hour). Every 60 s while the
-#     outage flag, voltage, or the last snapshot points to an outage.
-#   every 15 min, the v2 DailyOverview (4/hour). RecentUsage and UsageEnergy
-#     run only when the overview fails or lacks that data.
-#   every 6 hours, DashboardRoot + Wifi + Billing + UsageCycles
-#     + v2 CurrentBillingCycle + v2 battery GetAccount + v2 ListAccounts
-#     + v2 GetLocation + v2 GetDailyEnergy + GetHome (about 1.7/hour). After a failed
-#     call this tier runs again after 15 minutes, then 30, 60, and so on,
-#     up to 6 hours.
-# The v2 GetRecentGridVoltage runs only when GridStatus has no voltage.
+# Steady state is about 125 calls/hour:
+#   every 60 s, GetServiceStatus + the v2 battery snapshot (120/hour)
+#   every 15 min, the v2 DailyOverview (4/hour)
+#   every 6 hours, GetDashboardRoot + ListWifiNetworks + CurrentBillingCycle
+#     + battery GetAccount + ListAccounts + GetLocation + GetDailyEnergy
+#     + GetHome (about 1.3/hour). After a failed call this tier runs again
+#     after 15 minutes, then 30, 60, and so on, up to 6 hours.
+# The v2 GetRecentGridVoltage runs on the 60-second poll only when
+# GetServiceStatus has no voltage, such as on accounts without a numeric id.
 # The coordinator interval is the 15-minute tier. It does not repeat the
 # 60-second grid calls.
 REQUEST_TIMEOUT_SECONDS = 20
@@ -34,7 +31,7 @@ SLOW_SCAN_INTERVAL_SECONDS = 6 * 60 * 60
 # each failure in a row, up to the normal 6 hours.
 SLOW_RETRY_MAX_SECONDS = SLOW_SCAN_INTERVAL_SECONDS
 SCAN_INTERVAL_SECONDS = USAGE_SCAN_INTERVAL_SECONDS
-# MobileGetGridStatus reports about 240 V while the grid is up.
+# Base reports about 240 V while the grid is up.
 # 100 V is still grid. Under 50 V the feed has collapsed.
 GRID_PRESENT_VOLTS = 100.0
 GRID_COLLAPSED_VOLTS = 50.0
@@ -219,7 +216,7 @@ RESERVE_AVERAGE_WINDOW = 200
 BACKUP_SERIES_MAX_AGE_SECONDS = 2 * 3600
 # The v2 grid voltage fallback ignores a newest sample older than this. An old
 # 240 V reading during an outage would show the grid as up.
-RECENT_VOLTAGE_MAX_AGE_SECONDS = 15 * 60
+RECENT_VOLTAGE_MAX_AGE_SECONDS = 10 * 60
 # Solar to Home today at or above this many kWh means the site has solar.
 # Some sites without panels report 0.0001 kWh every hour (issue #26).
 SOLAR_DETECT_KWH = 0.05
