@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from datetime import UTC, date, datetime
 from typing import Any
 
 from .api import _encode_varint, _iter_fields, _timestamp_seconds
+from .const import RECENT_VOLTAGE_MAX_AGE_SECONDS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -568,10 +570,14 @@ def fill_context_from_snapshot(
     return filled
 
 
-def parse_recent_grid_voltage(data: bytes) -> dict[str, Any]:
+def parse_recent_grid_voltage(
+    data: bytes, now: float | None = None, max_age: float = RECENT_VOLTAGE_MAX_AGE_SECONDS
+) -> dict[str, Any]:
     """Parse GetRecentGridVoltageResponse into the MobileGetGridStatus shape.
 
-    Field 1 repeats {1 observed_at, 2 voltage_v}. The latest sample wins.
+    Field 1 repeats {1 observed_at, 2 voltage_v}. The latest sample wins,
+    unless it is older than max_age: an old 240 V reading during an outage
+    would show the grid as up.
     """
     result: dict[str, Any] = {
         "available": False,
@@ -587,9 +593,11 @@ def parse_recent_grid_voltage(data: bytes) -> dict[str, Any]:
             if stamp is not None and math.isfinite(volts):
                 samples.append((stamp, volts))
     if samples:
-        result["available"] = True
-        result["voltage_volts"] = max(samples)[1]
         result["voltage_samples"] = len(samples)
+        stamp, volts = max(samples)
+        if (time.time() if now is None else now) - stamp <= max_age:
+            result["available"] = True
+            result["voltage_volts"] = volts
     return result
 
 

@@ -217,6 +217,9 @@ RESERVE_AVERAGE_WINDOW = 200
 # The daily overview's backup samples are used for 750 W backup time and the
 # battery percent while the newest one is at most this old.
 BACKUP_SERIES_MAX_AGE_SECONDS = 2 * 3600
+# The v2 grid voltage fallback ignores a newest sample older than this. An old
+# 240 V reading during an outage would show the grid as up.
+RECENT_VOLTAGE_MAX_AGE_SECONDS = 15 * 60
 # Solar to Home today at or above this many kWh means the site has solar.
 # Some sites without panels report 0.0001 kWh every hour (issue #26).
 SOLAR_DETECT_KWH = 0.05

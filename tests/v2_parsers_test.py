@@ -227,11 +227,22 @@ def test_overview_without_hourly_samples_today_has_no_energy_today():
 
 def test_recent_grid_voltage_uses_the_latest_sample():
     body = msg(1, ts(1, 200) + dbl(2, 244.8)) + msg(1, ts(1, 100) + dbl(2, 240.0))
-    parsed = v2.parse_recent_grid_voltage(body)
+    parsed = v2.parse_recent_grid_voltage(body, now=260)
     assert parsed == {"available": True, "has_gateway": None, "voltage_volts": 244.8, "voltage_samples": 2}
-    assert v2.parse_recent_grid_voltage(b"")["voltage_volts"] is None
+    assert v2.parse_recent_grid_voltage(b"", now=260)["voltage_volts"] is None
     # A sample at 0 V is a real reading (proto3 leaves the field out).
-    assert v2.parse_recent_grid_voltage(msg(1, ts(1, 300)))["voltage_volts"] == 0.0
+    assert v2.parse_recent_grid_voltage(msg(1, ts(1, 300)), now=360)["voltage_volts"] == 0.0
+
+
+def test_recent_grid_voltage_ignores_a_stale_latest_sample():
+    # During an outage an old 240 V sample must not read as grid up.
+    body = msg(1, ts(1, 1000) + dbl(2, 240.0))
+    stale = v2.parse_recent_grid_voltage(body, now=1000 + 16 * 60)
+    assert stale["available"] is False
+    assert stale["voltage_volts"] is None
+    assert stale["voltage_samples"] == 1
+    fresh = v2.parse_recent_grid_voltage(body, now=1000 + 5 * 60)
+    assert fresh["voltage_volts"] == 240.0
 
 
 def test_non_finite_hourly_energy_is_dropped():

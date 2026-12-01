@@ -84,28 +84,13 @@ def test_wifi_metrics_reads_networks_and_when_they_were_seen():
     assert BasePowerApiClient._parse_wifi_metrics(b"")["scan"] == {}
 
 
-def test_service_context_reads_wifi_and_750w_backup():
-    wifi = msg(1, b"HomeNet")  # state 0 (connected) is left out by proto3
-    parsed = BasePowerApiClient._parse_service_context(
-        num(1, 1) + num(7, 100) + flt(8, 32.2) + msg(4, wifi) + flt(11, 30.0)
-    )
-    assert parsed["wifi_ssid"] == "HomeNet"
-    assert parsed["wifi_state"] == "connected"
-    assert parsed["available_backup_hours_750w"] == 30.0
-    for state, name in ((1, "connecting"), (2, "not_connected"), (9, None)):
-        parsed = BasePowerApiClient._parse_service_context(msg(4, wifi + num(2, state)))
-        assert parsed["wifi_state"] == name
-
-
-def test_service_context_without_wifi_leaves_it_unknown():
-    parsed = BasePowerApiClient._parse_service_context(num(1, 1))
-    assert parsed["wifi_ssid"] is None
-    assert parsed["wifi_state"] is None
-    assert parsed["available_backup_hours_750w"] is None
-
-
 def test_combined_grid_carries_wifi_and_750w_backup():
-    context = BasePowerApiClient._parse_service_context(msg(4, msg(1, b"HomeNet")) + flt(11, 29.96))
+    context = {
+        **BasePowerApiClient._empty_service_context(),
+        "wifi_ssid": "HomeNet",
+        "wifi_state": "connected",
+        "available_backup_hours_750w": 29.96,
+    }
     grid = BasePowerApiClient.combine_grid_telemetry(context, BasePowerApiClient._empty_grid_voltage())
     assert grid["wifi_ssid"] == "HomeNet"
     assert grid["wifi_state"] == "connected"

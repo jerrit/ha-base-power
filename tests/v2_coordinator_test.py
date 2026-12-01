@@ -166,6 +166,14 @@ def test_solar_noise_does_not_mean_the_site_has_solar():
     assert _compose("on_grid", energy_solar=0.5)["dashboard"]["has_solar"] is True
 
 
+def test_self_sufficiency_is_unknown_when_battery_energy_is_unknown():
+    # The battery covered part of the day but Base gave no daily split.
+    used = {"grid_to_home_kwh": 30.0, "solar_to_home_kwh": 0.0, "battery_to_home_kwh": 2.0}
+    data = _compose("on_grid", mix=used)
+    assert data["energy"]["battery_to_home_kwh"] is None
+    assert data["derived"]["self_sufficiency_percent"] is None
+
+
 def test_self_sufficiency_caps_at_100_when_solar_exports():
     data = _compose("on_grid", energy_solar=9.0)
     assert data["derived"]["self_sufficiency_percent"] == 100.0

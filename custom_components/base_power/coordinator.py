@@ -673,9 +673,13 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         home_kwh = energy.get("grid_to_home_kwh")
         total_home = home_kwh or 0.0
         solar_kwh = energy.get("solar_to_home_kwh") or 0.0
-        battery_kwh = energy.get("battery_to_home_kwh") or 0.0
+        battery_raw = energy.get("battery_to_home_kwh")
+        battery_kwh = battery_raw or 0.0
         derived["total_home_kwh"] = round(total_home, 3) if home_kwh is not None else None
-        if total_home > 0:
+        if total_home > 0 and battery_raw is None and solar_kwh < total_home:
+            # Battery energy today is unknown. Counting it as 0 would read low.
+            derived["self_sufficiency_percent"] = None
+        elif total_home > 0:
             # Solar can exceed home use when it exports, so cap at 100.
             derived["self_sufficiency_percent"] = round(
                 min((solar_kwh + battery_kwh) / total_home, 1.0) * 100, 1

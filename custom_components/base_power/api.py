@@ -575,18 +575,6 @@ class BasePowerApiClient:
         data = await self._call("MobileGetRecentUsage", payload)
         return self._parse_recent_usage(data)
 
-    async def get_grid_status(self, service_location_id: int) -> dict[str, Any]:
-        """Get grid voltage samples for a numeric service location id."""
-        payload = _encode_int_service_location(service_location_id)
-        data = await self._call("MobileGetGridStatus", payload, optional=True)
-        return self._parse_grid_status(data)
-
-    async def get_service_context(self, service_location_id: int) -> dict[str, Any]:
-        """Get live outage, state of charge, backup hours, and power flow."""
-        payload = _encode_int_service_location(service_location_id)
-        data = await self._call("MobileGetServiceContext", payload, optional=True)
-        return self._parse_service_context(data)
-
     async def get_usage_energy(
         self,
         service_location_id: str,
@@ -1046,117 +1034,6 @@ class BasePowerApiClient:
             "power_from_solar_kw": None,
             "power_to_home_kw": None,
         }
-
-    @staticmethod
-    def _parse_grid_status(data: bytes) -> dict[str, Any]:
-        """Parse MobileGetGridStatus.
-
-        The response is a voltage series, not an outage boolean. Field 1 is a
-        map of timestamp string to volts. Field 2 is hasGateway. Field 3 is a
-        repeated float that some responses use instead of the map.
-        """
-        result = BasePowerApiClient._empty_grid_voltage()
-        if not data:
-            return result
-
-        result["available"] = True
-        samples: list[tuple[str, float]] = []
-        loose: list[float] = []
-        for field_num, kind, value in _iter_fields(data):
-            if field_num == 1 and kind == "bytes":
-                key = ""
-                volts: float | None = None
-                for sub_field, sub_kind, sub_value in _iter_fields(value):
-                    if sub_field == 1 and sub_kind == "bytes":
-                        key = sub_value.decode("utf-8", "replace")
-                    elif sub_field == 2 and sub_kind == "float":
-                        volts = sub_value
-                if volts is not None:
-                    samples.append((key, volts))
-            elif field_num == 2 and kind == "varint":
-                result["has_gateway"] = bool(value)
-            elif field_num == 3 and kind == "float":
-                loose.append(value)
-            elif field_num == 3 and kind == "bytes":
-                loose.extend(_packed_floats(value))
-
-        if samples:
-            result["voltage_volts"] = max(samples, key=lambda item: item[0])[1]
-            result["voltage_samples"] = len(samples)
-        elif loose:
-            result["voltage_volts"] = loose[-1]
-            result["voltage_samples"] = len(loose)
-        _LOGGER.debug(
-            "GridStatus: samples=%s voltage=%s has_gateway=%s",
-            result["voltage_samples"],
-            result["voltage_volts"],
-            result["has_gateway"],
-        )
-        return result
-
-    @staticmethod
-    def _parse_service_context(data: bytes) -> dict[str, Any]:
-        """Parse MobileGetServiceContext.
-
-        stateOfEnergyRaw is the battery percent. availableBackup is hours at
-        the current load, availableBackupAt750W at a steady 750 W.
-        gatewayWifi is the network the battery is on. A missing bool on a
-        present message is false.
-        """
-        result = BasePowerApiClient._empty_service_context()
-        if not data:
-            return result
-
-        result["available"] = True
-        power_flow: bytes | None = None
-        for field_num, kind, value in _iter_fields(data):
-            if field_num == 1 and kind == "varint":
-                result["has_gateway"] = bool(value)
-            elif field_num == 2 and kind == "varint":
-                result["gateway_connected"] = bool(value)
-            elif field_num == 5 and kind == "varint":
-                result["is_active_outage"] = bool(value)
-            elif field_num == 7 and kind == "varint":
-                result["state_of_energy_raw"] = value
-            elif field_num == 8 and kind in ("float", "double"):
-                result["available_backup_hours"] = value
-            elif field_num == 9 and kind == "varint":
-                result["home_has_power"] = bool(value)
-            elif field_num == 10 and kind == "bytes":
-                power_flow = value
-            elif field_num == 11 and kind in ("float", "double"):
-                result["available_backup_hours_750w"] = value
-            elif field_num == 4 and kind == "bytes":
-                state = 0
-                for sub_num, sub_kind, sub_value in _iter_fields(value):
-                    if sub_num == 1 and sub_kind == "bytes":
-                        result["wifi_ssid"] = _text(sub_value)
-                    elif sub_num == 2 and sub_kind == "varint":
-                        state = sub_value
-                result["wifi_state"] = GATEWAY_WIFI_STATES.get(state)
-
-        for key in ("has_gateway", "gateway_connected", "is_active_outage", "home_has_power"):
-            if result[key] is None:
-                result[key] = False
-
-        if power_flow is not None:
-            flows = {1: 0.0, 2: 0.0, 3: 0.0, 5: 0.0}
-            for field_num, kind, value in _iter_fields(power_flow):
-                if kind in ("float", "double") and field_num in flows:
-                    flows[field_num] = value
-            result["power_from_grid_kw"] = flows[1]
-            result["power_from_storage_kw"] = flows[2]
-            result["power_from_solar_kw"] = flows[3]
-            result["power_to_home_kw"] = flows[5]
-
-        _LOGGER.debug(
-            "ServiceContext: outage=%s soc_raw=%s backup=%s to_home=%s",
-            result["is_active_outage"],
-            result["state_of_energy_raw"],
-            result["available_backup_hours"],
-            result["power_to_home_kw"],
-        )
-        return result
 
     @staticmethod
     def combine_grid_telemetry(
