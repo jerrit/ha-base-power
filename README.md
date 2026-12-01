@@ -265,6 +265,15 @@ Base's backup hours appear to be stored energy divided by load, with no allowanc
 
 ## Changelog
 
+### v1.15.2
+- **`GEN3 DUAL`** (two Base Cores) is mapped to 78.4 kWh. It depended on the backup-time estimate, which stopped working on grid after 2026-11-24, so System Capacity and Battery Level were wrong on grid.
+- **The backup-time capacity estimate is removed**, with the `estimated_usable_kwh` and `estimated_capacity_kwh` attributes.
+- **Account ID** reads the member account number from `ListAccounts`. It was unknown since 2026-11-24.
+- **Self-Sufficiency** reads unknown instead of too low when the day's battery energy is unknown.
+- **Grid voltage fallback** ignores samples older than 10 minutes, so an outage isn't shown as grid up.
+- **HTTP 404 counts as retired**, like gRPC status 12. Base now answers its removed `Mobile*` calls with 404. Those fallbacks are removed.
+- **Bill Due Date** reads the autopay date from the open bill when the summary leaves it out (issue #6).
+
 ### v1.15.1
 - **Battery Level on grid** read 3 to 4 points high and capped at 100% near full. The reserve in the estimate drops from 10% to 6.4%, and each install learns its own during outages (issue #29).
 - **Battery Level** now follows the live snapshot every minute. It used the hourly overview first, which lagged during a refill (52% shown while the battery was about 72%) and jumped about 4 points when the grid came back, briefly turning Battery Charging on.
