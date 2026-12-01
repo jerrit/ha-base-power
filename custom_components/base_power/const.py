@@ -12,18 +12,15 @@ CLERK_DOMAIN = "https://clerk.basepowercompany.com"
 CLERK_JS_VERSION = "5"
 
 # Polling intervals (seconds).
-# Steady state is about 132 calls/hour:
-#   every 60 s, ServiceContext + GridStatus (120/hour)
-#   every 10 min, the v2 battery snapshot (6/hour). Every 60 s while the
-#     outage flag, voltage, or the last snapshot points to an outage.
-#   every 15 min, the v2 DailyOverview (4/hour). RecentUsage and UsageEnergy
-#     run only when the overview fails or lacks that data.
-#   every 6 hours, DashboardRoot + Wifi + Billing + UsageCycles
-#     + v2 CurrentBillingCycle + v2 battery GetAccount + v2 ListAccounts
-#     + v2 GetLocation + v2 GetDailyEnergy + GetHome (about 1.7/hour). After a failed
-#     call this tier runs again after 15 minutes, then 30, 60, and so on,
-#     up to 6 hours.
-# The v2 GetRecentGridVoltage runs only when GridStatus has no voltage.
+# Steady state is about 125 calls/hour:
+#   every 60 s, GetServiceStatus + the v2 battery snapshot (120/hour)
+#   every 15 min, the v2 DailyOverview (4/hour)
+#   every 6 hours, GetDashboardRoot + ListWifiNetworks + CurrentBillingCycle
+#     + battery GetAccount + ListAccounts + GetLocation + GetDailyEnergy
+#     + GetHome (about 1.3/hour). After a failed call this tier runs again
+#     after 15 minutes, then 30, 60, and so on, up to 6 hours.
+# The v2 GetRecentGridVoltage runs on the 60-second poll only when
+# GetServiceStatus has no voltage, such as on accounts without a numeric id.
 # The coordinator interval is the 15-minute tier. It does not repeat the
 # 60-second grid calls.
 REQUEST_TIMEOUT_SECONDS = 20
@@ -34,7 +31,7 @@ SLOW_SCAN_INTERVAL_SECONDS = 6 * 60 * 60
 # each failure in a row, up to the normal 6 hours.
 SLOW_RETRY_MAX_SECONDS = SLOW_SCAN_INTERVAL_SECONDS
 SCAN_INTERVAL_SECONDS = USAGE_SCAN_INTERVAL_SECONDS
-# MobileGetGridStatus reports about 240 V while the grid is up.
+# Base reports about 240 V while the grid is up.
 # 100 V is still grid. Under 50 V the feed has collapsed.
 GRID_PRESENT_VOLTS = 100.0
 GRID_COLLAPSED_VOLTS = 50.0
@@ -67,13 +64,14 @@ HARDWARE_SKU_CAPACITY: dict[str, tuple[int, float]] = {
 }
 # Battery models from the site's location, used when the SKU is missing.
 # GEN1 matches the GRO SKUs. GEN3 SINGLE is a Base Core, confirmed by an
-# owner with BASE1_SINGLE (issue #26). GEN3 DUAL is not confirmed yet, so
-# it falls back to the other sources.
+# owner with BASE1_SINGLE (issue #26). GEN3 DUAL is two Cores, the only
+# two-unit Core size. Not confirmed by an owner yet.
 BATTERY_MODEL_CAPACITY: dict[tuple[str, str], tuple[int, float]] = {
     ("GEN1", "SINGLE"): (1, 25),
     ("GEN1", "DUAL"): (2, 50),
     ("GEN1", "WALL"): (1, 20),
     ("GEN3", "SINGLE"): (1, 39.2),
+    ("GEN3", "DUAL"): (2, 78.4),
 }
 
 
@@ -106,20 +104,8 @@ def battery_variant_count(batteries: list[dict[str, str | None]]) -> int | None:
     return sum(units)
 
 
-# Capacity estimate from Base's backup time, for hardware not in the tables
-# above. Base's 750 W backup estimate is usable energy ÷ 0.75 kW.
+# Base's 750 W backup time is usable energy above the reserve ÷ 0.75 kW.
 ESTIMATE_LOAD_KW = 0.75
-# Usable share of the nameplate. Measured on one GRO_SINGLE: 22.5 of 25 kWh.
-ESTIMATE_USABLE_FRACTION = 0.9
-# Readings below this charge are skipped. A small error in a low percent
-# would scale up into a large error in size.
-ESTIMATE_MIN_SOC_PERCENT = 50
-# Median of the last hour of 60-second readings, once there are a few
-ESTIMATE_SAMPLES = 60
-ESTIMATE_MIN_SAMPLES = 3
-# The estimate is used only within this share of a known size. Known sizes
-# are at least 20% apart, so a reading outside this is not trusted.
-ESTIMATE_SNAP_TOLERANCE = 0.12
 # Base's own nameplate (GetHome) must be this close to a known size to
 # borrow that size's unit count.
 NAMEPLATE_MATCH_TOLERANCE = 0.03
@@ -217,6 +203,9 @@ RESERVE_AVERAGE_WINDOW = 200
 # The daily overview's backup samples are used for 750 W backup time and the
 # battery percent while the newest one is at most this old.
 BACKUP_SERIES_MAX_AGE_SECONDS = 2 * 3600
+# The v2 grid voltage fallback ignores a newest sample older than this. An old
+# 240 V reading during an outage would show the grid as up.
+RECENT_VOLTAGE_MAX_AGE_SECONDS = 10 * 60
 # Solar to Home today at or above this many kWh means the site has solar.
 # Some sites without panels report 0.0001 kWh every hour (issue #26).
 SOLAR_DETECT_KWH = 0.05

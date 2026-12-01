@@ -134,10 +134,7 @@ def _battery_status(data: Data) -> str:
 
 
 def _last_bill(data: Data) -> float | None:
-    """The newer billing API's last bill, then the older call's."""
     cents = _section(data, "energy_account").get("last_bill_amount_cents")
-    if cents is None:
-        cents = _section(data, "billing").get("last_bill_cents")
     return round(cents / 100, 2) if cents is not None else None
 
 
@@ -293,8 +290,6 @@ SENSORS: tuple[BasePowerSensorDescription, ...] = (
                 "detected_capacity_kwh",
                 "model_capacity_kwh",
                 "nameplate_capacity_kwh",
-                "estimated_usable_kwh",
-                "estimated_capacity_kwh",
                 "product_name",
                 "hardware_sku",
                 "batteries",
@@ -692,13 +687,14 @@ SENSORS: tuple[BasePowerSensorDescription, ...] = (
             source=_section(data, "wifi").get("source"),
         ),
     ),
-    # The unique id says asset_id for history. Base's field is accountId.
+    # The unique id says asset_id for history. The value is the member
+    # account number from BillingService/ListAccounts.
     BasePowerSensorDescription(
         key="asset_id",
         name="Account ID",
         icon="mdi:identifier",
         entity_category=_DIAGNOSTIC,
-        value_fn=lambda data: _section(data, "cycles").get("account_id"),
+        value_fn=lambda data: _section(data, "energy_account").get("member_account_number"),
     ),
 )
 

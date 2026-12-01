@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from datetime import UTC, date, datetime
 from typing import Any
 
 from .api import _encode_varint, _iter_fields, _timestamp_seconds
+from .const import RECENT_VOLTAGE_MAX_AGE_SECONDS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -568,10 +570,14 @@ def fill_context_from_snapshot(
     return filled
 
 
-def parse_recent_grid_voltage(data: bytes) -> dict[str, Any]:
+def parse_recent_grid_voltage(
+    data: bytes, now: float | None = None, max_age: float = RECENT_VOLTAGE_MAX_AGE_SECONDS
+) -> dict[str, Any]:
     """Parse GetRecentGridVoltageResponse into the MobileGetGridStatus shape.
 
-    Field 1 repeats {1 observed_at, 2 voltage_v}. The latest sample wins.
+    Field 1 repeats {1 observed_at, 2 voltage_v}. The latest sample wins,
+    unless it is older than max_age: an old 240 V reading during an outage
+    would show the grid as up.
     """
     result: dict[str, Any] = {
         "available": False,
@@ -587,9 +593,11 @@ def parse_recent_grid_voltage(data: bytes) -> dict[str, Any]:
             if stamp is not None and math.isfinite(volts):
                 samples.append((stamp, volts))
     if samples:
-        result["available"] = True
-        result["voltage_volts"] = max(samples)[1]
         result["voltage_samples"] = len(samples)
+        stamp, volts = max(samples)
+        if (time.time() if now is None else now) - stamp <= max_age:
+            result["available"] = True
+            result["voltage_volts"] = volts
     return result
 
 
@@ -679,20 +687,26 @@ def empty_energy_account() -> dict[str, Any]:
         "last_bill_amount_cents": None,
         "next_bill_date": None,
         "next_autopay_date": None,
+        "member_account_number": None,
     }
 
 
 def parse_energy_account(data: bytes) -> dict[str, Any]:
     """Parse ListAccountsResponse and read the energy account's summary.
 
+    member_account_number (2) is the account number the Base app shows.
     accounts (1, repeated AccountSummary): 1 account_type, 4 last bill
     amount cents, 5 outstanding balance cents, 7 next autopay date, 8 next bill date, 10 oldest open
-    obligation {3 original amount cents, 4 due_at, 7 past_due}. Timestamps
+    obligation {3 original amount cents, 4 due_at, 5 autopay_date, 7 past_due}. Timestamps
     are UTC seconds. All None when there is no energy account, such as a
     home not billed by Base for energy. No open obligation means nothing is
-    owed, so due_at stays None.
+    owed, so due_at stays None. Base also leaves out 7 and 8 when nothing is
+    scheduled, such as on autopay with $0 owed (issue #6).
     """
     result = empty_energy_account()
+    for field_num, kind, value in _iter_fields(data):
+        if field_num == 2 and kind == "bytes":
+            result["member_account_number"] = value.decode("utf-8", errors="replace") or None
     for field_num, kind, summary in _iter_fields(data):
         if field_num != 1 or kind != "bytes":
             continue
@@ -702,6 +716,7 @@ def parse_energy_account(data: bytes) -> dict[str, Any]:
             continue
         result["outstanding_balance_cents"] = 0
         result["past_due"] = False
+        obligation_autopay: int | None = None
         for sub_num, sub_kind, value in fields:
             if sub_num == 4 and sub_kind == "varint":
                 result["last_bill_amount_cents"] = _int64(value)
@@ -717,8 +732,14 @@ def parse_energy_account(data: bytes) -> dict[str, Any]:
                         result["amount_due_cents"] = _int64(ob_value)
                     elif ob_num == 4 and ob_kind == "bytes":
                         result["due_at"] = _timestamp_seconds(ob_value)
+                    elif ob_num == 5 and ob_kind == "bytes":
+                        obligation_autopay = _timestamp_seconds(ob_value)
                     elif ob_num == 7 and ob_kind == "varint":
                         result["past_due"] = bool(ob_value)
+        # Base leaves out the summary's autopay date at times. The open
+        # bill's own autopay date is the same day.
+        if result["next_autopay_date"] is None:
+            result["next_autopay_date"] = obligation_autopay
         break
     _LOGGER.debug(
         "Energy account due_at=%s past_due=%s next_bill=%s",

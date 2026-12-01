@@ -107,7 +107,11 @@ class FakeApi(BasePowerApiClient):
                 "to_home_kw": 0.8,
             },
         }
-        self.energy_account = {**api_v2.empty_energy_account(), "last_bill_amount_cents": 18853}
+        self.energy_account = {
+            **api_v2.empty_energy_account(),
+            "last_bill_amount_cents": 18853,
+            "member_account_number": "acct-secret",
+        }
         self.billing_cycle = {**api_v2.empty_billing_cycle(), "net_accrued_cents": 500}
         self.daily_energy: list[dict[str, Any]] = []
         self.home = {**api_v2.empty_home(), "available": True}
@@ -124,16 +128,6 @@ class FakeApi(BasePowerApiClient):
     async def get_battery_wifi_networks(self, address):
         return await self._hit(
             "get_battery_wifi_networks", {**self.wifi, "scan": dict(self.wifi["scan"])}
-        )
-
-    async def get_billing_metadata(self, address):
-        return await self._hit(
-            "get_billing_metadata", {"amount_cents": None, "last_bill_cents": None}
-        )
-
-    async def get_usage_cycles(self, address):
-        return await self._hit(
-            "get_usage_cycles", {"account_id": "acct-secret", "cycle_start": None}
         )
 
     async def get_current_billing_cycle(self, address):
@@ -159,15 +153,6 @@ class FakeApi(BasePowerApiClient):
 
     async def get_daily_overview(self, address, time_zone=None):
         return await self._hit("get_daily_overview", dict(self.overview))
-
-    async def get_recent_usage(self, address):
-        return await self._hit("get_recent_usage", [])
-
-    async def get_usage_energy(self, address, numeric_service_location_id=None, time_zone=None):
-        return await self._hit(
-            "get_usage_energy",
-            {"grid_to_home_kwh": None, "solar_to_home_kwh": None, "battery_to_home_kwh": None},
-        )
 
     async def get_service_status(self, numeric_id):
         return await self._hit("get_service_status", dict(self.status))

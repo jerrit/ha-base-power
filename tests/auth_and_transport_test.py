@@ -20,7 +20,7 @@ TOKEN_URL = (
     "https://clerk.basepowercompany.com/v1/client/sessions/sess_1/tokens"
     "?_is_native=1&_clerk_js_version=5"
 )
-API_URL = "https://dashboard.baseapis.net/dashboard.DashboardAPI/MobileGetUsageCycles"
+API_URL = "https://dashboard.baseapis.net/dashboard.DashboardAPI/GetDashboardRoot"
 
 
 def _frame(flag: int, payload: bytes) -> bytes:
@@ -101,8 +101,8 @@ async def test_every_call_asks_for_the_token(hass, aioclient_mock):
         return f"jwt-{len(forced)}"
 
     client = BasePowerApiClient(async_get_clientsession(hass), provider)
-    await client.get_usage_cycles("loc-1")
-    await client.get_usage_cycles("loc-1")
+    await client._invoke("GetDashboardRoot", b"", optional=True)
+    await client._invoke("GetDashboardRoot", b"", optional=True)
     assert forced == [False, False]
     assert [call[3]["authorization"] for call in aioclient_mock.mock_calls] == ["jwt-1", "jwt-2"]
 
@@ -121,7 +121,7 @@ async def test_an_expired_token_is_refreshed_and_the_call_retried_once(hass, aio
         return "new" if force else "old"
 
     client = BasePowerApiClient(async_get_clientsession(hass), provider)
-    data, ok = await client._invoke("MobileGetUsageCycles", b"", optional=True)
+    data, ok = await client._invoke("GetDashboardRoot", b"", optional=True)
     assert (data, ok) == (b"\x12\x03abc", True)
     assert forced == [False, True]
     assert aioclient_mock.mock_calls[-1][3]["authorization"] == "new"
@@ -134,7 +134,7 @@ async def test_a_token_rejected_twice_gives_up(hass, aioclient_mock):
         return "jwt"
 
     client = BasePowerApiClient(async_get_clientsession(hass), provider)
-    assert await client._invoke("MobileGetUsageCycles", b"", optional=True) == (b"", False)
+    assert await client._invoke("GetDashboardRoot", b"", optional=True) == (b"", False)
     assert aioclient_mock.call_count == 2
 
 
@@ -142,7 +142,7 @@ async def test_without_a_provider_there_is_no_retry(hass, aioclient_mock):
     aioclient_mock.post(API_URL, content=_grpc(status="16"))
     client = BasePowerApiClient(async_get_clientsession(hass))
     client.set_jwt("jwt")
-    assert await client._invoke("MobileGetUsageCycles", b"", optional=True) == (b"", False)
+    assert await client._invoke("GetDashboardRoot", b"", optional=True) == (b"", False)
     assert aioclient_mock.call_count == 1
 
 
@@ -150,7 +150,7 @@ async def test_an_http_error_without_a_grpc_status_is_a_failure(hass, aioclient_
     aioclient_mock.post(API_URL, status=502, text="bad gateway")
     client = BasePowerApiClient(async_get_clientsession(hass))
     client.set_jwt("jwt")
-    assert await client._invoke("MobileGetUsageCycles", b"", optional=True) == (b"", False)
+    assert await client._invoke("GetDashboardRoot", b"", optional=True) == (b"", False)
 
 
 async def test_requests_carry_a_timeout(hass, aioclient_mock, monkeypatch):
@@ -166,7 +166,7 @@ async def test_requests_carry_a_timeout(hass, aioclient_mock, monkeypatch):
     aioclient_mock.post(API_URL, content=_grpc())
     client = BasePowerApiClient(session)
     client.set_jwt("jwt")
-    await client._invoke("MobileGetUsageCycles", b"", optional=True)
+    await client._invoke("GetDashboardRoot", b"", optional=True)
     assert seen["timeout"].total == 20
 
 
@@ -310,7 +310,7 @@ async def test_daily_energy_call(hass, aioclient_mock):
     )
 
 
-async def test_site_discovery_prefers_the_newer_list_then_the_older_call(hass, aioclient_mock):
+async def test_site_discovery_prefers_the_list_then_get_available_locations(hass, aioclient_mock):
     listing = b"\x0a" + bytes([2 + 6]) + b"\x0a\x06site-1"
     aioclient_mock.post(f"{V2}.LocationsService/ListLocations", content=_grpc(listing))
     session = async_get_clientsession(hass)
@@ -320,7 +320,7 @@ async def test_site_discovery_prefers_the_newer_list_then_the_older_call(hass, a
     aioclient_mock.clear_requests()
     aioclient_mock.post(f"{V2}.LocationsService/ListLocations", content=_grpc(status="12"))
     aioclient_mock.post(
-        "https://dashboard.baseapis.net/dashboard.DashboardAPI/MobileGetAvailableLocations",
+        "https://dashboard.baseapis.net/dashboard.DashboardAPI/GetAvailableLocations",
         content=_grpc(listing),
     )
     assert await BasePowerApiClient.async_discover_locations(session, "jwt") == [

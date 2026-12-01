@@ -14,7 +14,7 @@ from custom_components.base_power.const import (
 from custom_components.base_power.diagnostics import async_get_config_entry_diagnostics
 
 PREFIX = "base_power_loc_1"
-USAGE_CALLS = {"get_daily_overview", "get_recent_usage", "get_usage_energy"}
+USAGE_CALLS = {"get_daily_overview"}
 
 
 def _state(hass, platform: str, name: str) -> str:

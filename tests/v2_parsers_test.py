@@ -227,11 +227,22 @@ def test_overview_without_hourly_samples_today_has_no_energy_today():
 
 def test_recent_grid_voltage_uses_the_latest_sample():
     body = msg(1, ts(1, 200) + dbl(2, 244.8)) + msg(1, ts(1, 100) + dbl(2, 240.0))
-    parsed = v2.parse_recent_grid_voltage(body)
+    parsed = v2.parse_recent_grid_voltage(body, now=260)
     assert parsed == {"available": True, "has_gateway": None, "voltage_volts": 244.8, "voltage_samples": 2}
-    assert v2.parse_recent_grid_voltage(b"")["voltage_volts"] is None
+    assert v2.parse_recent_grid_voltage(b"", now=260)["voltage_volts"] is None
     # A sample at 0 V is a real reading (proto3 leaves the field out).
-    assert v2.parse_recent_grid_voltage(msg(1, ts(1, 300)))["voltage_volts"] == 0.0
+    assert v2.parse_recent_grid_voltage(msg(1, ts(1, 300)), now=360)["voltage_volts"] == 0.0
+
+
+def test_recent_grid_voltage_ignores_a_stale_latest_sample():
+    # During an outage an old 240 V sample must not read as grid up.
+    body = msg(1, ts(1, 1000) + dbl(2, 240.0))
+    stale = v2.parse_recent_grid_voltage(body, now=1000 + 11 * 60)
+    assert stale["available"] is False
+    assert stale["voltage_volts"] is None
+    assert stale["voltage_samples"] == 1
+    fresh = v2.parse_recent_grid_voltage(body, now=1000 + 5 * 60)
+    assert fresh["voltage_volts"] == 240.0
 
 
 def test_non_finite_hourly_energy_is_dropped():
@@ -303,10 +314,20 @@ def test_paid_up_energy_account_has_no_due_date():
     assert parsed["next_bill_date"] == 1_796_000_000
 
 
+def test_autopay_date_falls_back_to_the_open_bill():
+    obligation = num(3, 4200) + ts(4, 1_795_132_800) + ts(5, 1_795_046_400)
+    parsed = v2.parse_energy_account(_summary(v2.ACCOUNT_TYPE_ENERGY, msg(10, obligation)))
+    assert parsed["next_autopay_date"] == 1_795_046_400
+    assert parsed["due_at"] == 1_795_132_800
+    # The summary's own date wins when Base sends it.
+    both = _summary(v2.ACCOUNT_TYPE_ENERGY, ts(7, 1_795_000_000) + msg(10, obligation))
+    assert v2.parse_energy_account(both)["next_autopay_date"] == 1_795_000_000
+
+
 def test_no_energy_account_is_all_unknown():
     # A battery-only home, like a reply seen live: one battery summary.
     parsed = v2.parse_energy_account(_summary(v2.ACCOUNT_TYPE_BATTERY, num(9, 1)) + msg(2, b"m"))
-    assert parsed == v2.empty_energy_account()
+    assert parsed == {**v2.empty_energy_account(), "member_account_number": "m"}
     assert v2.parse_energy_account(b"") == v2.empty_energy_account()
 
 
@@ -438,15 +459,6 @@ def test_overview_hours_keep_the_late_hour_from_yesterday():
         {"start": start - 3600, "home_kwh": 1.3, "solar_kwh": 0.2},
         {"start": start, "home_kwh": 0.7, "solar_kwh": 0.0},
     ]
-
-
-def test_legacy_billing_reads_last_bill_next_to_spend_so_far():
-    api = _api_module
-    parsed = api.BasePowerApiClient._parse_billing_metadata(
-        bytes.fromhex("0a0a080210a5930118b0880212020802")
-    )
-    assert parsed["amount_cents"] == 18853
-    assert parsed["last_bill_cents"] == 33840
 
 
 # --- added with the November 2026 schema review --------------------------------
