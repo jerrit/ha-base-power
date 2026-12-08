@@ -406,7 +406,7 @@ async def test_battery_only_home_has_no_empty_billing_sensors(hass, setup_integr
 async def test_an_older_entry_gets_its_site_label_once(hass):
     from unittest.mock import AsyncMock, patch
 
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.base_power import _async_backfill_site_label
 
@@ -427,7 +427,7 @@ async def test_an_older_entry_gets_its_site_label_once(hass):
 async def test_a_failed_site_label_lookup_tries_again_next_start(hass):
     from unittest.mock import AsyncMock, patch
 
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.base_power import _async_backfill_site_label
 

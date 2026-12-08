@@ -200,7 +200,7 @@ def fake_auth() -> FakeAuth:
 @pytest.fixture
 async def setup_integration(hass, enable_custom_integrations, fake_api, fake_auth):
     """Return a function that adds a config entry and sets the integration up."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     def make_auth(*_args, on_client_token=None, **_kwargs):
         fake_auth.on_client_token = on_client_token
