@@ -1,5 +1,6 @@
 # Test dependencies. Dependabot keeps these current.
-# pytest-homeassistant-custom-component pins the matching Home Assistant,
-# pytest, pytest-asyncio, and pytest-cov.
-pytest-homeassistant-custom-component==0.13.375
+# pytest-homeassistant is Home Assistant's own test package. Each release
+# pins the matching Home Assistant and its pytest, pytest-asyncio, and respx.
+pytest-homeassistant==2026.12.1
+pytest-cov==7.1.0
 ruff==0.17.6
