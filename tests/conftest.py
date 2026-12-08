@@ -53,6 +53,7 @@ class FakeApi(BasePowerApiClient):
             "available": True,
             "energy_service": "active",
             "has_solar": False,
+            "battery_state": "onsite",
             "batteries": [{"generation": "GEN1", "variant": "SINGLE"}],
             "time_zone": "America/Chicago",
             "upcoming_service_at": now + 86400,
