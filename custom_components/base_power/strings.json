@@ -45,11 +45,13 @@
         "title": "Base Power Options",
         "data": {
           "wifi_ssid": "Battery WiFi Network",
-          "battery_capacity": "Battery Capacity"
+          "battery_capacity": "Battery Capacity",
+          "live_update_interval": "Live Update Interval"
         },
         "data_description": {
           "wifi_ssid": "Only used if Base doesn't report which WiFi network your battery is on. Leave it empty to detect the network.",
-          "battery_capacity": "Used only if Base doesn't report your battery model. Wall is 20 kWh, original systems are 25 or 50 kWh, and Base Core is 39.2 or 78.4 kWh."
+          "battery_capacity": "Used only if Base doesn't report your battery model. Wall is 20 kWh, original systems are 25 or 50 kWh, and Base Core is 39.2 or 78.4 kWh.",
+          "live_update_interval": "How often to read battery level, power, and grid status from Base. Longer intervals make fewer API calls (about 125 an hour at 1 minute, 13 at 15 minutes), but an outage can take up to that long to show on Grid Power. During an outage it reads every minute regardless. To poll only on demand, turn off \"Enable polling for updates\" in the integration's system options and call homeassistant.update_entity."
         }
       }
     }

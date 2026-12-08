@@ -12,8 +12,10 @@ CLERK_DOMAIN = "https://clerk.basepowercompany.com"
 CLERK_JS_VERSION = "5"
 
 # Polling intervals (seconds).
-# Steady state is about 125 calls/hour:
-#   every 60 s, GetServiceStatus + the v2 battery snapshot (120/hour)
+# Steady state is about 125 calls/hour at the default live interval:
+#   every 60 s, GetServiceStatus + the v2 battery snapshot (120/hour). The
+#     options can stretch this to 15 minutes. It goes back to 60 s while
+#     the battery is off grid.
 #   every 15 min, the v2 DailyOverview (4/hour)
 #   every 6 hours, GetDashboardRoot + ListWifiNetworks + CurrentBillingCycle
 #     + battery GetAccount + ListAccounts + GetLocation + GetDailyEnergy
@@ -145,6 +147,28 @@ CONF_BATTERY_COUNT = "battery_count_override"
 CONF_BATTERY_CAPACITY = "battery_capacity"
 # Street and city from the setup site picker. Names the device.
 CONF_SITE_LABEL = "site_label"
+# Seconds between live polls, saved as a string from the options picker
+CONF_LIVE_INTERVAL = "live_update_interval"
+
+# Live poll choices in the options: seconds → label. The timer ticks every
+# GRID_SCAN_INTERVAL_SECONDS, so each choice must be a multiple of it.
+LIVE_INTERVAL_OPTIONS: dict[int, str] = {
+    60: "1 minute (default)",
+    120: "2 minutes",
+    300: "5 minutes",
+    600: "10 minutes",
+    900: "15 minutes",
+}
+
+
+def live_interval_seconds(options) -> int:
+    """The chosen live poll interval. A missing or unknown value is 60 s."""
+    try:
+        seconds = int((options or {}).get(CONF_LIVE_INTERVAL, GRID_SCAN_INTERVAL_SECONDS))
+    except (TypeError, ValueError):
+        return GRID_SCAN_INTERVAL_SECONDS
+    return seconds if seconds in LIVE_INTERVAL_OPTIONS else GRID_SCAN_INTERVAL_SECONDS
+
 
 # Running energy totals, saved across restarts
 STORAGE_VERSION = 1
@@ -210,7 +234,8 @@ RECENT_VOLTAGE_MAX_AGE_SECONDS = 10 * 60
 # Some sites without panels report 0.0001 kWh every hour (issue #26).
 SOLAR_DETECT_KWH = 0.05
 # A missed ServiceContext reuses the last good one for this long, so one
-# failed 60-second call does not blank the live sensors.
+# failed 60-second call does not blank the live sensors. A longer live
+# interval holds for that interval plus a minute instead.
 CONTEXT_HOLD_SECONDS = 3 * 60
 
 # Platforms

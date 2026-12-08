@@ -41,6 +41,7 @@ from .const import (
     CONF_WIFI_SSID,
     CONTEXT_HOLD_SECONDS,
     DEFAULT_BATTERY_COUNT,
+    GRID_SCAN_INTERVAL_SECONDS,
     HARDWARE_SKU_CAPACITY,
     NAMEPLATE_MATCH_TOLERANCE,
     SCAN_INTERVAL_SECONDS,
@@ -49,6 +50,7 @@ from .const import (
     USAGE_STALE_AFTER_FAILURES,
     battery_model_capacity,
     battery_variant_count,
+    live_interval_seconds,
     reserve_store_key,
     resolve_battery_capacity,
     totals_store_key,
@@ -76,6 +78,12 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     _usage_failures = 0
     # True while a 60-second poll is still waiting on Base
     _fast_poll_running = False
+    # When the last live poll started (monotonic), for the chosen interval
+    _last_live_at: float | None = None
+    # True after a live poll that found the battery off grid
+    _off_grid = False
+    # True when a manual refresh asked for the live readings too
+    _live_requested = False
     # Last good service context, and when it arrived
     _last_context: dict[str, Any] | None = None
     _last_context_at = 0.0
@@ -203,10 +211,14 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Refresh the usage tier, and the slow tier when it is due.
 
-        ServiceStatus and the battery snapshot are the 60-second poll. This
-        refresh does not call them again after startup.
+        ServiceStatus and the battery snapshot are the live poll. This
+        refresh calls them only on startup and on a manual refresh
+        (homeassistant.update_entity), so they can be read on demand with
+        polling turned off.
         """
         first = self.data is None
+        live = include_fast_on_coordinator_refresh(first) or self._live_requested
+        self._live_requested = False
         try:
             await self._async_ensure_jwt()
             now = self._monotonic()
@@ -223,8 +235,9 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 self._note_usage_refresh(bool(fresh))
                 self._update_totals()
-            if include_fast_on_coordinator_refresh(first):
+            if live:
                 self._grid = await self._async_fetch_grid(self._poll.numeric_id)
+                self._note_live_poll(now)
             return self._compose()
         except AuthenticationError as err:
             raise ConfigEntryAuthFailed from err
@@ -334,8 +347,9 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the last good context when this one missed and is recent.
 
         Base sometimes fails one call. Without this, battery level, power,
-        and backup time go unknown for a minute. A longer gap still shows
-        unknown, so an old reading is never passed off as current.
+        and backup time go unknown until the next poll. A longer gap (more
+        than one missed poll) still shows unknown, so an old reading is never
+        passed off as current.
         """
         now = self._monotonic()
         if context.get("available"):
@@ -344,7 +358,7 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return context
         if (
             self._last_context is not None
-            and now - self._last_context_at <= CONTEXT_HOLD_SECONDS
+            and now - self._last_context_at <= self._context_hold_seconds()
         ):
             _LOGGER.debug(
                 "ServiceContext missed; using the one from %.0f s ago",
@@ -717,8 +731,53 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "usage_stale": self.usage_stale,
         }
 
+    @property
+    def live_interval(self) -> int:
+        """Seconds between live polls on grid, from the options."""
+        return live_interval_seconds(getattr(self._config_entry, "options", None))
+
+    def _context_hold_seconds(self) -> float:
+        """Keep the last good live reading through one missed poll, no longer."""
+        return max(CONTEXT_HOLD_SECONDS, self.live_interval + GRID_SCAN_INTERVAL_SECONDS)
+
+    def _note_live_poll(self, moment: float) -> None:
+        """Record a live poll, and whether it found the battery off grid."""
+        self._last_live_at = moment
+        self._off_grid = (
+            self._snapshot.get("state") in OFF_GRID_STATES
+            or self._grid.get("grid_is_up") is False
+        )
+
+    def live_poll_due(self, now: float) -> bool:
+        """Whether the 60-second timer should poll on this tick.
+
+        Off grid it polls every tick, whatever the option says, so battery
+        level and backup time stay current during an outage. Half a tick of
+        slack keeps timer jitter from skipping a whole interval.
+        """
+        if self._last_live_at is None or self._off_grid:
+            return True
+        return now - self._last_live_at >= self.live_interval - GRID_SCAN_INTERVAL_SECONDS / 2
+
+    async def async_live_tick(self, now=None) -> None:
+        """The 60-second timer. Polls when the chosen interval is up.
+
+        Nothing runs while "Enable polling for updates" is off in the
+        integration's system options. homeassistant.update_entity still works.
+        """
+        if getattr(self.config_entry, "pref_disable_polling", False):
+            return
+        if not self.live_poll_due(self._monotonic()):
+            return
+        await self.async_poll_grid_status()
+
+    async def async_request_refresh(self) -> None:
+        """A manual refresh reads the live data too, not only usage."""
+        self._live_requested = True
+        await super().async_request_refresh()
+
     async def async_poll_grid_status(self, now=None) -> None:
-        """ServiceStatus and the battery snapshot. The only periodic caller."""
+        """ServiceStatus and the battery snapshot. Called by the live timer."""
         if self.data is None:
             return
         # A slow reply must not pile up polls behind it. Skip this one.
@@ -726,6 +785,9 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Fast grid poll skipped; the previous one is still running")
             return
         self._fast_poll_running = True
+        # A failed poll waits the full interval too, so it never retries
+        # faster than the user chose.
+        self._last_live_at = self._monotonic()
         try:
             await self._async_ensure_jwt()
             moment = self._monotonic()
@@ -738,6 +800,7 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Do not use async_set_updated_data here. It restarts the
             # 15-minute refresh timer, and a 60-second poll would keep
             # pushing the usage refresh back so it never runs (issue #13).
+            self._note_live_poll(moment)
             self.data = self._compose()
             self.async_update_listeners()
         except AuthenticationError as err:

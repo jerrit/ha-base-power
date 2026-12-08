@@ -1,6 +1,7 @@
 """Tiered polling for the Base Power API.
 
-The 60-second tier is GetServiceStatus and the battery snapshot. The
+The live tier is GetServiceStatus and the battery snapshot, every 60 seconds
+unless the options stretch it (back to 60 seconds while off grid). The
 coordinator refresh is the 15-minute usage tier: the v2 daily overview. It
 does not repeat the 60-second calls. Dashboard, Wi-Fi, the billing cycle,
 the battery and energy accounts, the location, the daily totals, and the
@@ -61,9 +62,9 @@ def include_fast_on_coordinator_refresh(first: bool) -> bool:
     return first
 
 
-def steady_state_calls_per_hour() -> float:
-    """Average API calls in one hour after startup."""
-    fast = (3600 / GRID_SCAN_INTERVAL_SECONDS) * len(FAST_METHODS)
+def steady_state_calls_per_hour(live_seconds: int = GRID_SCAN_INTERVAL_SECONDS) -> float:
+    """Average API calls in one hour after startup, on grid."""
+    fast = (3600 / live_seconds) * len(FAST_METHODS)
     usage = (3600 / USAGE_SCAN_INTERVAL_SECONDS) * len(USAGE_METHODS)
     slow = (3600 / SLOW_SCAN_INTERVAL_SECONDS) * len(SLOW_METHODS)
     return fast + usage + slow

@@ -77,12 +77,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: BasePowerConfigEntry) ->
 
     _remove_wifi_select(hass, entry)
 
-    # Live grid and battery every 60 seconds. The coordinator refresh is the
-    # 15-minute usage tier and does not repeat these two calls.
+    # Live grid and battery. The timer ticks every 60 seconds and polls when
+    # the chosen interval is up, or on every tick while off grid. The
+    # coordinator refresh is the 15-minute usage tier and does not repeat
+    # these calls.
     entry.async_on_unload(
         async_track_time_interval(
             hass,
-            coordinator.async_poll_grid_status,
+            coordinator.async_live_tick,
             timedelta(seconds=GRID_SCAN_INTERVAL_SECONDS),
         )
     )
