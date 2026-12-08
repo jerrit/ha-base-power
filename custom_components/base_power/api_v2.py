@@ -146,6 +146,26 @@ ENERGY_SERVICE_STATES: dict[int, str] = {
     6: "ending",
     7: "ended",
 }
+# Location.battery oneof: field number → state name
+BATTERY_LOCATION_STATES: dict[int, str] = {
+    1: "unknown",
+    2: "no_battery",
+    3: "planned",
+    4: "activating",
+    5: "onsite",
+    6: "ended",
+}
+# Location.battery state → the older GetDashboardRoot battery status code,
+# used only when GetDashboardRoot gives none: 0 Unknown, 1 Not Installed,
+# 2 Installed, 5 No Install Planned.
+BATTERY_STATUS_FROM_LOCATION: dict[str, int] = {
+    "unknown": 0,
+    "no_battery": 5,
+    "planned": 1,
+    "activating": 2,
+    "onsite": 2,
+    "ended": 1,
+}
 # Location.battery oneof states that list batteries, and that list's field
 _BATTERY_LIST_FIELD: dict[int, int] = {3: 1, 4: 1, 5: 4}  # planned, activating, onsite
 BATTERY_GENERATIONS: dict[int, str] = {1: "GEN1", 2: "GEN3"}
@@ -157,6 +177,7 @@ def empty_location() -> dict[str, Any]:
         "available": False,
         "energy_service": None,
         "has_solar": None,
+        "battery_state": None,
         "batteries": [],
         "time_zone": None,
         "upcoming_service_at": None,
@@ -193,6 +214,8 @@ def parse_location(data: bytes) -> dict[str, Any]:
             result["energy_service"] = ENERGY_SERVICE_STATES.get(state) if state else None
         elif field_num == 3:
             for state_num, state_kind, state_value in _iter_fields(value):
+                if state_kind == "bytes" and state_num in BATTERY_LOCATION_STATES:
+                    result["battery_state"] = BATTERY_LOCATION_STATES[state_num]
                 list_field = _BATTERY_LIST_FIELD.get(state_num)
                 if list_field is None or state_kind != "bytes":
                     continue
@@ -563,6 +586,10 @@ def fill_context_from_snapshot(
     state = snapshot.get("state")
     if filled.get("home_has_power") is None and state not in (None, "telemetry_unavailable"):
         filled["home_has_power"] = state != "no_home_power"
+    # Without GetServiceStatus, a reporting battery counts as connected,
+    # the way the v2 app reads it.
+    if filled.get("gateway_connected") is None and state is not None:
+        filled["gateway_connected"] = state != "telemetry_unavailable"
     if filled.get("wifi_ssid") is None:
         filled["wifi_ssid"] = snapshot.get("wifi_ssid")
     if filled.get("wifi_state") is None:

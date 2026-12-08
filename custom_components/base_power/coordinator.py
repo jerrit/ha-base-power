@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import BasePowerApiClient, local_day_interval, summarize_recent_usage
 from .api_v2 import (
+    BATTERY_STATUS_FROM_LOCATION,
     GRID_SUPPORT_STORAGE_KW,
     OFF_GRID_STATES,
     empty_snapshot,
@@ -626,6 +627,12 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         dashboard["upcoming_service_at"] = (
             location.get("upcoming_service_at") or dashboard.get("upcoming_service_at")
         )
+        # GetDashboardRoot is the older API. Without its status, use the
+        # location's battery state, which the v2 app reads.
+        if not dashboard.get("battery_status"):
+            fallback = BATTERY_STATUS_FROM_LOCATION.get(location.get("battery_state"))
+            if fallback is not None:
+                dashboard["battery_status"] = fallback
 
         energy = dict(self._poll.energy)
         usage = self._poll.usage

@@ -425,6 +425,7 @@ def test_location_reads_energy_service_solar_and_onsite_batteries():
     )
     assert parsed["available"] is True
     assert parsed["energy_service"] == "no_service"
+    assert parsed["battery_state"] == "onsite"
     assert parsed["has_solar"] is False
     assert parsed["batteries"] == [{"generation": "GEN1", "variant": "SINGLE", "generation_code": 1, "variant_code": 1}]
 
@@ -432,6 +433,7 @@ def test_location_reads_energy_service_solar_and_onsite_batteries():
 def test_location_reads_planned_batteries_and_solar():
     parsed = v2.parse_location(_site(5, 3, msg(1, _battery(2, 2)), caps=num(1, 1)))
     assert parsed["energy_service"] == "active"
+    assert parsed["battery_state"] == "planned"
     assert parsed["has_solar"] is True
     assert parsed["batteries"] == [{"generation": "GEN3", "variant": "DUAL", "generation_code": 2, "variant_code": 2}]
 
@@ -441,6 +443,13 @@ def test_location_unknown_enums_and_empty_reply():
     assert parsed["energy_service"] is None
     assert parsed["batteries"] == [{"generation": None, "variant": None, "generation_code": 9, "variant_code": 9}]
     assert v2.parse_location(b"") == v2.empty_location()
+
+
+def test_location_reads_a_battery_state_with_no_batteries():
+    # no_battery (2) is an empty message, so the state is all there is.
+    parsed = v2.parse_location(_site(5, 2, b""))
+    assert parsed["battery_state"] == "no_battery"
+    assert parsed["batteries"] == []
 
 
 def test_energy_account_reads_the_last_bill_amount():

@@ -180,6 +180,12 @@ def test_snapshot_fills_only_what_the_context_is_missing():
     assert filled["state_of_energy_raw"] == 63
     assert filled["home_has_power"] is True
     assert filled["wifi_ssid"] == "FromStatus"
+    assert filled["gateway_connected"] is True
+    # GetServiceStatus wins when it has an answer.
+    kept = api_v2.fill_context_from_snapshot({**context, "gateway_connected": False}, snapshot)
+    assert kept["gateway_connected"] is False
+    offline = {**api_v2.empty_snapshot(), "available": True, "state": "telemetry_unavailable"}
+    assert api_v2.fill_context_from_snapshot(context, offline)["gateway_connected"] is False
     # A failed snapshot changes nothing.
     assert api_v2.fill_context_from_snapshot(context, api_v2.empty_snapshot()) is context
 
