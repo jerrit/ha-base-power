@@ -84,6 +84,22 @@ Betas are off by default. Go to **Settings** → **Devices & services** → **Ma
 
 The device is named after your site's street and city, for example "Base Power 1 Main St, Austin", so homes with more than one site can tell them apart. That name shows on dashboards and in screenshots. To hide your address, rename the device: **Settings** → **Devices & services** → **Base Power** → the device → the pencil icon. Renaming the device doesn't change entity IDs, so dashboards and automations keep working.
 
+### Fewer API calls
+
+**Live Update Interval** (**Settings** → **Devices & services** → **Base Power** → **Configure**) sets how often battery level, power, and grid status are read. The default is 1 minute.
+
+| Interval | Calls an hour |
+|---|---|
+| 1 minute (default) | about 125 |
+| 2 minutes | about 65 |
+| 5 minutes | about 29 |
+| 10 minutes | about 17 |
+| 15 minutes | about 13 |
+
+A longer interval means an outage can take that long to show on **Grid Power**, so automations that react to outages fire later. Once an outage is seen, the integration reads every minute until the grid is back, whatever the setting.
+
+To poll only on demand, open the integration's **⋮** menu → **System options** and turn off **Enable polling for updates**. Then call `homeassistant.update_entity` on any Base Power entity, from an automation or a dashboard button, to read everything once. With polling off, nothing updates on its own, outages included.
+
 ## Entities
 
 ### Sensors
@@ -198,7 +214,7 @@ Home Usage Today and Solar to Home fill from today's hourly samples. Battery to 
 
 - **Protocol**: gRPC-Web over HTTPS (not standard gRPC)
 - **Authentication**: Clerk (email OTP → JWT with 60-second lifetime, native mobile API pattern)
-- **Polling**: Service status and the battery snapshot every 60 seconds. The daily overview every 15 minutes. Dashboard, Wi-Fi, billing, the billing cycle, the account list, the location, the daily totals, and the home's battery product every 6 hours, and again on startup. When one of those fails, or the numeric location id is missing, the 6-hour batch retries after 15 minutes, then 30, 60, and so on, up to 6 hours. About 125 calls an hour
+- **Polling**: Service status and the battery snapshot every 60 seconds. The daily overview every 15 minutes. Dashboard, Wi-Fi, billing, the billing cycle, the account list, the location, the daily totals, and the home's battery product every 6 hours, and again on startup. When one of those fails, or the numeric location id is missing, the 6-hour batch retries after 15 minutes, then 30, 60, and so on, up to 6 hours. About 125 calls an hour. The live interval can be set to 2, 5, 10, or 15 minutes; it goes back to every minute while the battery is off grid. With **Enable polling for updates** off, only `homeassistant.update_entity` reads from Base, and it reads the live data and usage together
 - **Retired calls**: Base retired most of its older `dashboard.DashboardAPI` on 2026-11-24. When Base answers a call with "unknown method" (gRPC status 12), the integration logs one warning and stops calling it until Home Assistant restarts
 - **Fallbacks**: 15-minute usage and today's energy come from the newer daily overview. The older recent-usage and usage-energy calls run only when the overview fails or lacks that data. Grid voltage comes from `GetServiceStatus`, and the newer v2 voltage call fills in when it fails, returns nothing, or Base sends no numeric location id. Intervals Today shows `usage_source` and `energy_source`, and Grid Power shows `voltage_source` (`service_status` or `v2`)
 - **Battery**: detected from the SKU or battery model. When neither is known, Base's nameplate from `GetHome` is used if Base sends it, then the Battery Capacity option: 20, 25, 39.2, 50, or 78.4 kWh
@@ -207,7 +223,7 @@ Home Usage Today and Solar to Home fill from today's hourly samples. Battery to 
 - **Live power**: `power_flow` from the v2 battery snapshot (grid, battery, solar, and home, in 0.1 kW steps)
 - **WiFi**: `gatewayWifi` from `GetServiceStatus`, or the snapshot's Wi-Fi, names the network the battery is on. The signal comes from v2 `ListWifiNetworks`
 - **Time zone**: Day totals use the site's time zone from Base, and Home Assistant's when Base sends none
-- **Timeouts**: Every request to Base and to Clerk times out after 20 seconds. A 60-second poll is skipped while the one before it is still waiting
+- **Timeouts**: Every request to Base and to Clerk times out after 20 seconds. A live poll is skipped while the one before it is still waiting
 - **Sign-in**: Only a session Clerk says is gone (401, 404, or 422) asks you to sign in again. A rate limit, bot-protection block (403), or server error is retried on the next refresh
 - **Grid voltage and outage**: `GetServiceStatus`, called with the numeric service location id from `GetDashboardRoot`, plus the snapshot's battery state
 - **Service Location ID**: Found during setup through `ListLocations`, with `GetAvailableLocations` as a fallback. Not entered by hand. The device is named after the site's street and city. The address id and the numeric service location id are different values.
@@ -264,6 +280,12 @@ The 750 W time comes from the live battery snapshot, so Battery Level updates ev
 Base's backup hours appear to be stored energy divided by load, with no allowance for discharge losses. Measured efficiency was about 92% each way, so real runtime is probably around 8% shorter than Backup Time shows.
 
 ## Changelog
+
+### v1.16.0
+- **Live Update Interval** option: read battery level, power, and grid status every 1 (default), 2, 5, 10, or 15 minutes. 15 minutes is about 13 calls an hour instead of 125. During an outage it reads every minute regardless (issue #34).
+- **Enable polling for updates** in the integration's system options now stops the live poll too. It stopped only the 15-minute usage refresh before.
+- **`homeassistant.update_entity`** now reads battery level, power, and grid status. It refreshed only usage before, so on-demand polling didn't update the live sensors.
+- After one missed live call, the last reading is kept until the next poll, so a longer interval doesn't blank the live sensors.
 
 ### v1.15.2
 - **`GEN3 DUAL`** (two Base Cores) is mapped to 78.4 kWh. It depended on the backup-time estimate, which stopped working on grid after 2026-11-24, so System Capacity and Battery Level were wrong on grid.
@@ -460,7 +482,9 @@ Base's backup hours appear to be stored energy divided by load, with no allowanc
 - Clerk sessions can expire. Go to the integration and click **Reconfigure** to re-authenticate.
 
 ### How often does this poll Base?
-About 125 calls an hour, all from your Home Assistant to Base's cloud. Battery level, power, and grid status every 60 seconds. Usage every 15 minutes. Billing and account details every 6 hours. Failed calls back off instead of retrying every minute. Base hasn't published a rate limit. The 60-second calls are what keep outage detection quick; the rest are spread out to keep the load low.
+About 125 calls an hour by default, all from your Home Assistant to Base's cloud. Battery level, power, and grid status every 60 seconds. Usage every 15 minutes. Billing and account details every 6 hours. Failed calls back off instead of retrying every minute. Base hasn't published a rate limit. The 60-second calls are what keep outage detection quick; the rest are spread out to keep the load low.
+
+To make fewer calls, see [Fewer API calls](#fewer-api-calls).
 
 ### Battery Count says "The entity no longer has a state class"
 Expected after updating to 1.14.0 or newer. Battery Count is a fixed number, so it no longer keeps long-term statistics. Choose to delete them in the repair. The sensor keeps working and its entity ID doesn't change.

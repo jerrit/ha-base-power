@@ -172,7 +172,30 @@ async def test_options_save_capacity_without_a_wifi_network(hass):
         result["flow_id"], {"battery_capacity": "50 kWh (2 units)"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {"battery_capacity": "50 kWh (2 units)"}
+    assert entry.options == {
+        "battery_capacity": "50 kWh (2 units)",
+        "live_update_interval": "60",
+    }
+
+
+async def test_options_save_the_live_update_interval(hass):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="site-1",
+        data={"service_location_id": "site-1"},
+        options={"live_update_interval": "300"},
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    # The form starts on the saved choice.
+    schema = result["data_schema"].schema
+    key = next(k for k in schema if k == "live_update_interval")
+    assert key.default() == "300"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"live_update_interval": "900"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["live_update_interval"] == "900"
 
 
 async def test_options_can_still_name_a_wifi_network(hass):

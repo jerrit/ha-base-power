@@ -23,6 +23,7 @@ from .const import (
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_COUNT,
     CONF_CLIENT_TOKEN,
+    CONF_LIVE_INTERVAL,
     CONF_SERVICE_LOCATION_ID,
     CONF_SESSION_ID,
     CONF_SITE_LABEL,
@@ -30,7 +31,9 @@ from .const import (
     DEFAULT_BATTERY_CAPACITY,
     DEFAULT_BATTERY_COUNT,
     DOMAIN,
+    LIVE_INTERVAL_OPTIONS,
     canonical_battery_capacity,
+    live_interval_seconds,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -94,12 +97,24 @@ class BasePowerOptionsFlow(config_entries.OptionsFlow):
             )
         )
 
+        interval_field = SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    {"value": str(seconds), "label": label}
+                    for seconds, label in LIVE_INTERVAL_OPTIONS.items()
+                ],
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        )
+        current_interval = str(live_interval_seconds(self.config_entry.options))
+
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
                 {
                     wifi_key: ssid_field,
                     vol.Optional(CONF_BATTERY_CAPACITY, default=current_capacity): capacity_field,
+                    vol.Optional(CONF_LIVE_INTERVAL, default=current_interval): interval_field,
                 }
             ),
         )
