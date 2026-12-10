@@ -286,8 +286,11 @@ _LIVE_SNAPSHOT = {
 }
 
 
-def _context_polls(hass_steps):
-    """Run polls with a fake clock. Each step is (seconds since start, live calls fail)."""
+def _context_polls(hass_steps, *, snapshot_only=False):
+    """Run polls with a fake clock. Each step is (seconds since start, live calls fail).
+
+    With snapshot_only, only the snapshot fails and ServiceStatus keeps answering.
+    """
 
     async def run():
         hass = HomeAssistant(str(_ROOT))
@@ -300,10 +303,10 @@ def _context_polls(hass_steps):
             out = []
             for at, fails in hass_steps:
                 clock["t"] = 1000.0 + at
-                fake.fail_status = fails
+                fake.fail_status = fails and not snapshot_only
                 fake.fail_snapshot = fails
                 await coordinator.async_poll_grid_status()
-                out.append(coordinator.data["grid"])
+                out.append(coordinator.data)
             return out
         finally:
             await hass.async_stop(force=True)
@@ -312,21 +315,65 @@ def _context_polls(hass_steps):
 
 
 def test_one_missed_live_poll_keeps_the_last_reading():
-    grids = _context_polls([(0, False), (60, True), (120, False)])
+    grids = [d["grid"] for d in _context_polls([(0, False), (60, True), (120, False)])]
     assert [g["power_to_home_kw"] for g in grids] == [1.4, 1.4, 1.4]
     assert [g["backup_hours_750w"] for g in grids] == [30.0, 30.0, 30.0]
 
 
 def test_live_poll_down_for_minutes_goes_unknown():
-    grids = _context_polls([(0, False), (60, True), (180, True), (240, True)])
+    grids = [d["grid"] for d in _context_polls([(0, False), (60, True), (180, True), (240, True)])]
     assert grids[2]["power_to_home_kw"] == 1.4  # 3 minutes: still held
     assert grids[3]["power_to_home_kw"] is None
     assert grids[3]["backup_hours_750w"] is None
 
 
 def test_no_held_context_before_the_first_good_one():
-    grids = _context_polls([(0, True)])
+    grids = [d["grid"] for d in _context_polls([(0, True)])]
     assert grids[0]["power_to_home_kw"] is None
+
+
+def test_a_missed_snapshot_alone_keeps_the_last_power_readings():
+    """Issue #38: ServiceStatus answers, so only the snapshot readings need holding."""
+    data = _context_polls([(0, False), (60, True), (120, False)], snapshot_only=True)
+    assert [d["grid"]["power_from_grid_kw"] for d in data] == [1.4, 1.4, 1.4]
+    assert [d["grid"]["power_from_storage_kw"] for d in data] == [0.0, 0.0, 0.0]
+    assert [d["derived"]["backup_hours"] for d in data] == [18.0, 18.0, 18.0]
+    # The state is not held, so a past outage cannot keep Grid Power off.
+    assert data[1]["snapshot"]["state"] is None
+    assert data[1]["grid"]["grid_is_up"] is True
+
+
+def test_snapshot_down_for_minutes_goes_unknown():
+    data = _context_polls(
+        [(0, False), (60, True), (180, True), (240, True)], snapshot_only=True
+    )
+    assert data[2]["grid"]["power_from_grid_kw"] == 1.4  # 3 minutes: still held
+    assert data[3]["grid"]["power_from_grid_kw"] is None
+    assert data[3]["grid"]["backup_hours_750w"] is None
+
+
+def test_a_held_snapshot_does_not_keep_an_outage():
+    async def run():
+        hass = HomeAssistant(str(_ROOT))
+        frame.async_setup(hass)
+        try:
+            coordinator, fake = await _coordinator(hass)
+            fake.snapshot_extra = dict(_LIVE_SNAPSHOT)
+            fake.snapshot_state = "outage"
+            clock = {"t": 1000.0}
+            coordinator._monotonic = lambda: clock["t"]
+            await coordinator.async_poll_grid_status()
+            assert coordinator.data["grid"]["grid_is_up"] is False
+            clock["t"] += 60
+            fake.fail_snapshot = True
+            await coordinator.async_poll_grid_status()
+            return coordinator.data
+        finally:
+            await hass.async_stop(force=True)
+
+    data = asyncio.run(run())
+    assert data["grid"]["grid_is_up"] is True
+    assert data["grid"]["power_from_grid_kw"] == 1.4
 
 
 def test_the_snapshot_runs_on_every_poll():
