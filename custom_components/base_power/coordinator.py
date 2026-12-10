@@ -88,6 +88,9 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Last good service context, and when it arrived
     _last_context: dict[str, Any] | None = None
     _last_context_at = 0.0
+    # Last good battery snapshot, and when it arrived
+    _last_snapshot: dict[str, Any] | None = None
+    _last_snapshot_at = 0.0
     # Last known direction of the battery's charge, and when it last rose
     _charging: bool | None = None
     _charge_rose_at: float | None = None
@@ -315,7 +318,11 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("ServiceStatus fetch failed: %s", err)
         else:
             _LOGGER.debug("No numeric service location id; using the v2 calls only")
-        context = self._hold_context(fill_context_from_snapshot(status, self._snapshot))
+        readings = self._hold_snapshot_readings(self._snapshot)
+        context = self._hold_context(
+            fill_context_from_snapshot(status, readings),
+            fresh=readings is self._snapshot,
+        )
         voltage = self.api._empty_grid_voltage()
         source: str | None = None
         if status.get("voltage_volts") is not None:
@@ -344,15 +351,18 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         grid["voltage_source"] = source
         return grid
 
-    def _hold_context(self, context: dict[str, Any]) -> dict[str, Any]:
+    def _hold_context(self, context: dict[str, Any], fresh: bool = True) -> dict[str, Any]:
         """Return the last good context when this one missed and is recent.
 
         Base sometimes fails one call. Without this, battery level, power,
         and backup time go unknown until the next poll. A longer gap (more
         than one missed poll) still shows unknown, so an old reading is never
-        passed off as current.
+        passed off as current. A context built from held snapshot readings
+        is not fresh: it is used, but it does not restart the hold.
         """
         now = self._monotonic()
+        if context.get("available") and not fresh:
+            return context
         if context.get("available"):
             self._last_context = context
             self._last_context_at = now
@@ -367,6 +377,31 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return self._last_context
         return context
+
+    def _hold_snapshot_readings(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Return the snapshot, or the last good readings when this one missed.
+
+        Power flow and backup time come only from the snapshot. When it alone
+        fails, GetServiceStatus still answers, so _hold_context sees a good
+        context and holds nothing (issue #38). This keeps the last readings
+        through one missed poll, the same window as _hold_context. The state
+        is left out: an old "outage" must not hold Grid Power off.
+        """
+        now = self._monotonic()
+        if snapshot.get("available"):
+            self._last_snapshot = snapshot
+            self._last_snapshot_at = now
+            return snapshot
+        if (
+            self._last_snapshot is not None
+            and now - self._last_snapshot_at <= self._context_hold_seconds()
+        ):
+            _LOGGER.debug(
+                "BatterySnapshot missed; using readings from %.0f s ago",
+                now - self._last_snapshot_at,
+            )
+            return {**self._last_snapshot, "state": None}
+        return snapshot
 
     async def _async_fetch_snapshot(self) -> dict[str, Any]:
         """Battery snapshot. A failed call is empty, not the previous state.
