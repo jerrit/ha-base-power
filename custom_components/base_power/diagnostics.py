@@ -7,6 +7,7 @@ the email address, site and account ids, and Wi-Fi names are replaced with
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -46,6 +47,8 @@ async def async_get_config_entry_diagnostics(
     coordinator = entry.runtime_data
     poll = coordinator._poll
     totals = coordinator._totals
+    battery = coordinator._battery_energy
+    mix = (poll.overview or {}).get("energy_mix_24h") or {}
     return {
         "entry": async_redact_data(
             {"data": dict(entry.data), "options": dict(entry.options)}, TO_REDACT
@@ -67,5 +70,17 @@ async def async_get_config_entry_diagnostics(
             "hours_counted": len(totals.counted),
             "days_repaired": len(totals.repaired),
             "since": totals.since,
+        },
+        # Our discharge in the last 24 hours, next to Base's figure for the
+        # same window. Hourly buckets, so the window edges differ a little.
+        "battery_energy": {
+            "supported": coordinator.battery_energy_supported,
+            "discharged_kwh": battery.discharged_kwh,
+            "charged_kwh": battery.charged_kwh,
+            "discharged_24h_kwh": round(battery.discharged_since(time.time() - 86400), 3),
+            "base_battery_to_home_24h_kwh": mix.get("battery_to_home_kwh"),
+            "counted_hours": round(battery.counted_seconds / 3600, 2),
+            "skipped_hours": round(battery.skipped_seconds / 3600, 2),
+            "since": battery.since,
         },
     }

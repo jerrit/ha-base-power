@@ -142,10 +142,14 @@ To poll only on demand, open the integration's **⋮** menu → **System options
 | Solar Buyback Credit | Solar credit in the current cycle. Unknown without Base billing | USD |
 | Home Usage (Total) | Running total of everything the house used. Never resets, and counts the last hour of each day that the daily sensors miss. Best for the Energy Dashboard | kWh |
 | Solar to Home (Total) | Running total of solar used by the home. Only on homes with solar | kWh |
+| Battery Discharged (Total) | Running total of energy out of the battery, added up from Battery Power. Never resets | kWh |
+| Battery Charged (Total) | Running total of energy into the battery, added up from Battery Power. Never resets | kWh |
 
 Base posts each day's last hour a few minutes after midnight, after the daily sensors have reset, so the daily sensors miss that hour. The (Total) sensors add every hour once, whenever it arrives, and keep their count across restarts. They start with the last 24 hours when first added.
 
 Base's hourly data only reaches back 24 hours. If Home Assistant or Base is down for longer, the hours in between never arrive. Every 6 hours the integration compares each finished day with Base's daily total and adds what is missing, so the (Total) sensors catch up. The catch-up lands at the time it is found, not at the hours it was used. Days before the sensors were first added are not filled in.
+
+Base sends no battery energy by day, only a 24-hour total, and nothing for charging. **Battery Discharged (Total)** and **Battery Charged (Total)** are built from Battery Power instead. Base refreshes Battery Power every 5 minutes, so that is their resolution: a discharge shorter than a few minutes may be missed. If Base misses two snapshots in a row, or Home Assistant is down, the time in between adds nothing rather than a guess. Both sensors show unknown when the live update interval is longer than 5 minutes or polling is turned off. Diagnostics show the last 24 hours next to Base's own Battery to Home (24 h), as a check.
 
 Usage and energy sensors turn **unavailable** when Base has sent no new usage data for four refreshes in a row (about an hour). Live sensors such as Grid Power and Grid Voltage are not affected.
 
@@ -206,7 +210,9 @@ template:
 
 Then use **Base Power Grid Import (Total)** for Grid consumption and **Solar to Home (Total)** for Solar panels. Battery energy still counts as grid import, because Base doesn't split battery energy by day. The difference only shows up while the battery is powering the house, during an outage or a grid support event.
 
-Use the (Total) sensors. The daily sensors still work but miss each day's last hour, about 5% of daily use. There's no battery row: Battery to Home Energy stays unknown on most days, so it can't feed the dashboard.
+Use the (Total) sensors. The daily sensors still work but miss each day's last hour, about 5% of daily use.
+
+**Battery:** add a battery system with **Battery Charged (Total)** for energy going in and **Battery Discharged (Total)** for energy coming out. Don't use Battery to Home Energy: it stays unknown on any day the battery ran. Because Home Usage (Total) already includes what the battery supplied, the dashboard's home total reads high on days the battery discharges and low on days it recharges. Over a full cycle the two roughly cancel.
 
 Home Usage Today and Solar to Home fill from today's hourly samples. Battery to Home stays unknown. Recent usage fills Current Power, the daily totals, and the interval sensors. Daily totals count local-midnight onward, not the whole trailing 24 hours.
 

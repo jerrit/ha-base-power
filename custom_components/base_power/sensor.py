@@ -540,6 +540,27 @@ SENSORS: tuple[BasePowerSensorDescription, ...] = (
         value_fn=_derived("home_usage_total_kwh"),
         usage_tier=True,
     ),
+    # Added up from live Battery Power. Base sends no battery energy by day.
+    BasePowerSensorDescription(
+        key="battery_discharged_total",
+        name="Battery Discharged (Total)",
+        native_unit_of_measurement=_KWH,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=_TOTAL_INCREASING,
+        suggested_display_precision=2,
+        icon="mdi:battery-arrow-down",
+        value_fn=_derived("battery_discharged_total_kwh"),
+    ),
+    BasePowerSensorDescription(
+        key="battery_charged_total",
+        name="Battery Charged (Total)",
+        native_unit_of_measurement=_KWH,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=_TOTAL_INCREASING,
+        suggested_display_precision=2,
+        icon="mdi:battery-arrow-up",
+        value_fn=_derived("battery_charged_total_kwh"),
+    ),
     BasePowerSensorDescription(
         key="solar_to_home_total",
         name="Solar to Home (Total)",

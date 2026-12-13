@@ -177,6 +177,22 @@ def totals_store_key(entry_id: str) -> str:
     return f"base_power.{entry_id}.totals"
 
 
+def battery_energy_store_key(entry_id: str) -> str:
+    """Storage key for one config entry's battery charged and discharged totals."""
+    return f"base_power.{entry_id}.battery_energy"
+
+
+# Base refreshes the battery snapshot every 5 minutes (observed_at steps
+# 298-302 s, checked 2026-12-13). Faster polls see the same reading again.
+BATTERY_SNAPSHOT_INTERVAL_SECONDS = 300
+# Battery Charged and Discharged add up live Battery Power. Polling slower
+# than Base's snapshot misses readings, so the sensors show unknown instead.
+BATTERY_ENERGY_MAX_INTERVAL_SECONDS = BATTERY_SNAPSHOT_INTERVAL_SECONDS
+# Longest gap between two snapshots that still counts: one missed snapshot,
+# plus slack for Base's jitter and a slow reply.
+BATTERY_ENERGY_MAX_GAP_SECONDS = 2 * BATTERY_SNAPSHOT_INTERVAL_SECONDS + 30
+
+
 def reserve_store_key(entry_id: str) -> str:
     """Storage key for one config entry's learned battery reserve."""
     return f"base_power.{entry_id}.reserve"
