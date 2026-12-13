@@ -25,6 +25,7 @@ from .api_v2 import (
     live_grid_support,
 )
 from .auth import AuthenticationError, BasePowerAuth
+from .battery_energy import BatteryEnergy
 from .capacity import (
     ReserveEstimate,
     estimate_battery_percent,
@@ -33,6 +34,8 @@ from .capacity import (
 from .const import (
     BACKUP_SERIES_MAX_AGE_SECONDS,
     BATTERY_CAPACITY_PER_UNIT_KWH,
+    BATTERY_ENERGY_MAX_GAP_SECONDS,
+    BATTERY_ENERGY_MAX_INTERVAL_SECONDS,
     CHARGING_BOUNCE_SECONDS,
     CHARGING_FIRST_HOLD_SECONDS,
     CHARGING_HOLD_SECONDS,
@@ -49,6 +52,7 @@ from .const import (
     SOLAR_DETECT_KWH,
     STORAGE_VERSION,
     USAGE_STALE_AFTER_FAILURES,
+    battery_energy_store_key,
     battery_model_capacity,
     battery_variant_count,
     live_interval_seconds,
@@ -135,6 +139,8 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._reserve = ReserveEstimate()
         self._reserve_store: Store | None = None
         self._reserve_seen_at: Any = None
+        self._battery_energy = BatteryEnergy()
+        self._battery_energy_store: Store | None = None
 
     async def async_load_totals(self) -> None:
         """Load the running energy totals saved before the last restart."""
@@ -143,6 +149,12 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._totals = EnergyTotals.from_dict(await self._totals_store.async_load())
         self._reserve_store = Store(self.hass, STORAGE_VERSION, reserve_store_key(entry_id))
         self._reserve = ReserveEstimate.from_dict(await self._reserve_store.async_load())
+        self._battery_energy_store = Store(
+            self.hass, STORAGE_VERSION, battery_energy_store_key(entry_id)
+        )
+        self._battery_energy = BatteryEnergy.from_dict(
+            await self._battery_energy_store.async_load()
+        )
 
     def _learn_reserve(
         self, grid: dict[str, Any], snapshot: dict[str, Any], capacity_kwh: Any
@@ -187,6 +199,38 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.info("Running energy totals caught up from Base's daily totals")
         if changed and self._totals_store is not None:
             self._totals_store.async_delay_save(self._totals.as_dict, 30)
+
+    @property
+    def battery_energy_supported(self) -> bool:
+        """Whether live polling is often enough to add up Battery Power."""
+        if getattr(self._config_entry, "pref_disable_polling", False):
+            return False
+        return self.live_interval <= BATTERY_ENERGY_MAX_INTERVAL_SECONDS
+
+    def _count_battery_energy(self) -> None:
+        """Add the battery energy since the last snapshot and save it.
+
+        Only a fresh snapshot counts. Held readings would add energy twice.
+        Base refreshes the snapshot every 5 minutes, so most polls repeat
+        the last one and add nothing. A gap of more than one missed snapshot
+        adds nothing (see battery_energy.py).
+        """
+        energy = self._battery_energy
+        if not self.battery_energy_supported:
+            energy.stop()
+            return
+        snapshot = self._snapshot
+        flow = snapshot.get("power_flow") if snapshot.get("available") else None
+        if not flow:
+            energy.stop()
+            return
+        changed = energy.add(
+            snapshot.get("observed_at"),
+            flow.get("from_storage_kw"),
+            BATTERY_ENERGY_MAX_GAP_SECONDS,
+        )
+        if changed and self._battery_energy_store is not None:
+            self._battery_energy_store.async_delay_save(energy.as_dict, 30)
 
     @property
     def usage_stale(self) -> bool:
@@ -308,6 +352,7 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         so a site without a numeric id still gets Grid Power.
         """
         self._snapshot = await self._async_fetch_snapshot()
+        self._count_battery_energy()
         status = self.api._parse_service_status(b"")
         if numeric_id:
             try:
@@ -733,6 +778,12 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         totals = self._totals
         derived["home_usage_total_kwh"] = round(totals.home_kwh, 3) if totals.started else None
         derived["solar_total_kwh"] = round(totals.solar_kwh, 3) if totals.started else None
+        battery = self._battery_energy
+        battery_ok = battery.started and self.battery_energy_supported
+        derived["battery_discharged_total_kwh"] = (
+            round(battery.discharged_kwh, 3) if battery_ok else None
+        )
+        derived["battery_charged_total_kwh"] = round(battery.charged_kwh, 3) if battery_ok else None
         intervals = overview.get("grid_support") or []
         derived["grid_support_events_24h"] = len(intervals) if overview.get("available") else None
         scheduled = (

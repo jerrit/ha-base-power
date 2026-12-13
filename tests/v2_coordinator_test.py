@@ -68,6 +68,7 @@ def _compose(
             coordinator._totals = coordinator_mod.EnergyTotals()
             coordinator._totals_store = None
             coordinator._reserve = coordinator_mod.ReserveEstimate()
+            coordinator._battery_energy = coordinator_mod.BatteryEnergy()
             coordinator._reserve_store = None
             coordinator._reserve_seen_at = None
             coordinator._poll.energy = {
@@ -243,6 +244,7 @@ async def _coordinator(hass):
     coordinator._totals = coordinator_mod.EnergyTotals()
     coordinator._totals_store = None
     coordinator._reserve = coordinator_mod.ReserveEstimate()
+    coordinator._battery_energy = coordinator_mod.BatteryEnergy()
     coordinator._reserve_store = None
     coordinator._reserve_seen_at = None
     coordinator._poll.numeric_id = 7
@@ -469,6 +471,7 @@ def _capacity(options, sku, batteries=None, hours=None, home=None):
             coordinator._totals = coordinator_mod.EnergyTotals()
             coordinator._totals_store = None
             coordinator._reserve = coordinator_mod.ReserveEstimate()
+            coordinator._battery_energy = coordinator_mod.BatteryEnergy()
             coordinator._reserve_store = None
             coordinator._reserve_seen_at = None
             if home is not None:

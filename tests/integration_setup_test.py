@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
 
@@ -446,3 +447,66 @@ async def test_a_failed_site_label_lookup_tries_again_next_start(hass):
     ):
         await _async_backfill_site_label(hass, entry, None, auth)
     assert entry.data["site_label"] == ""
+
+
+async def _snapshot_poll(hass, coordinator, fake_api, observed_at, storage_kw):
+    fake_api.snapshot["observed_at"] = observed_at
+    fake_api.snapshot["power_flow"]["from_storage_kw"] = storage_kw
+    await coordinator.async_poll_grid_status()
+    await hass.async_block_till_done()
+
+
+async def test_battery_charged_and_discharged_totals(hass, setup_integration, fake_api):
+    entry = await setup_integration()
+    coordinator = entry.runtime_data
+    # The fake snapshot has no observed_at, so nothing has counted yet.
+    assert _state(hass, "sensor", "battery_discharged_total") == "unknown"
+    start = 1_800_000_000
+    # Base's 5-minute snapshots during a grid support event at 6 kW.
+    for i in range(13):
+        await _snapshot_poll(hass, coordinator, fake_api, start + 300 * i, 6.0)
+        # Polls between Base's refreshes repeat the snapshot and add nothing.
+        await _snapshot_poll(hass, coordinator, fake_api, start + 300 * i, 6.0)
+    assert _state(hass, "sensor", "battery_discharged_total") == "6.0"
+    assert _state(hass, "sensor", "battery_charged_total") == "0.0"
+    state = hass.states.get(f"sensor.{PREFIX}_battery_discharged_total")
+    assert state.attributes["state_class"] == "total_increasing"
+    assert state.attributes["device_class"] == "energy"
+    # Recharging at 2 kW for 30 minutes.
+    base = start + 3600
+    for i in range(1, 7):
+        await _snapshot_poll(hass, coordinator, fake_api, base + 300 * i, -2.0)
+    # The first pair runs from +6 kW to -2 kW and crosses zero after 225 s:
+    # 75 s of charging ramp, then five full 5-minute pairs at 2 kW.
+    assert float(_state(hass, "sensor", "battery_charged_total")) == pytest.approx(
+        2.0 / 2 * 75 / 3600 + 5 * 2.0 * 300 / 3600, abs=1e-3
+    )
+    assert float(_state(hass, "sensor", "battery_discharged_total")) == pytest.approx(
+        6.0 + 6.0 / 2 * 225 / 3600, abs=1e-3
+    )
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    assert diagnostics["battery_energy"]["supported"] is True
+    assert diagnostics["battery_energy"]["skipped_hours"] == 0
+
+
+async def test_battery_totals_skip_a_failed_snapshot(hass, setup_integration, fake_api):
+    entry = await setup_integration()
+    coordinator = entry.runtime_data
+    start = 1_800_000_000
+    await _snapshot_poll(hass, coordinator, fake_api, start, 6.0)
+    # A failed snapshot is held for the live sensors, but adds no energy.
+    fake_api.snapshot["available"] = False
+    await coordinator.async_poll_grid_status()
+    fake_api.snapshot["available"] = True
+    await _snapshot_poll(hass, coordinator, fake_api, start + 300, 6.0)
+    await _snapshot_poll(hass, coordinator, fake_api, start + 600, 6.0)
+    assert _state(hass, "sensor", "battery_discharged_total") == "0.5"
+
+
+async def test_battery_totals_unknown_with_slow_polling(hass, setup_integration, fake_api):
+    entry = await setup_integration(options={"live_update_interval": "600"})
+    coordinator = entry.runtime_data
+    for i in range(3):
+        await _snapshot_poll(hass, coordinator, fake_api, 1_800_000_000 + 300 * i, 6.0)
+    assert _state(hass, "sensor", "battery_discharged_total") == "unknown"
+    assert coordinator._battery_energy.discharged_kwh == 0.0
