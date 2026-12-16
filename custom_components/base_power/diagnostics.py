@@ -71,13 +71,16 @@ async def async_get_config_entry_diagnostics(
             "days_repaired": len(totals.repaired),
             "since": totals.since,
         },
-        # Our discharge in the last 24 hours, next to Base's figure for the
-        # same window. Hourly buckets, so the window edges differ a little.
+        # Base's 24-hour figure counts only what the battery supplied to the
+        # house. to_home_24h_kwh is our figure for the same thing and should
+        # be close; discharged_24h_kwh also includes any export to the grid.
+        # Hourly buckets, so the window edges differ a little.
         "battery_energy": {
             "supported": coordinator.battery_energy_supported,
             "discharged_kwh": battery.discharged_kwh,
             "charged_kwh": battery.charged_kwh,
             "discharged_24h_kwh": round(battery.discharged_since(time.time() - 86400), 3),
+            "to_home_24h_kwh": round(battery.to_home_since(time.time() - 86400), 3),
             "base_battery_to_home_24h_kwh": mix.get("battery_to_home_kwh"),
             "counted_hours": round(battery.counted_seconds / 3600, 2),
             "skipped_hours": round(battery.skipped_seconds / 3600, 2),

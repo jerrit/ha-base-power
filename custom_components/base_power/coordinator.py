@@ -228,6 +228,7 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             snapshot.get("observed_at"),
             flow.get("from_storage_kw"),
             BATTERY_ENERGY_MAX_GAP_SECONDS,
+            _non_solar_home_kw(flow),
         )
         if changed and self._battery_energy_store is not None:
             self._battery_energy_store.async_delay_save(energy.as_dict, 30)
@@ -920,3 +921,9 @@ class BasePowerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         derived.update(summarize_recent_usage(usage, time_zone))
         return derived
+
+
+def _non_solar_home_kw(flow: dict[str, Any]) -> Any:
+    """The house load that solar didn't cover, for the battery's share of it."""
+    home = flow.get("non_solar_to_home_kw")
+    return home if home is not None else flow.get("to_home_kw")
