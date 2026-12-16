@@ -153,3 +153,65 @@ def test_bad_store_data_starts_fresh(data):
     energy = BatteryEnergy.from_dict(data)
     assert energy.discharged_kwh == 0.0
     assert energy.started is False
+
+
+# A real grid support event, 2026-12-15, from Base's 5-minute snapshots on
+# the development account: (minutes after 13:19 UTC, battery kW, house kW).
+# The battery sent about 1 kW to the grid on top of the house load. Base's
+# 24-hour mix reported 1.051 kWh of battery to home afterwards.
+DEC_15_EVENT = [
+    (0, -0.3, 1.8),
+    (5, 2.7, 1.9),
+    (10, 2.8, 1.9),
+    (15, 2.8, 1.9),
+    (20, 2.8, 1.8),
+    (25, 2.8, 1.7),
+    (30, 2.8, 1.6),
+    (35, 2.8, 1.6),
+    (40, -1.5, 1.7),
+    (45, 0.0, 1.6),
+]
+
+
+def test_a_real_grid_support_event():
+    energy = BatteryEnergy()
+    for minutes, battery_kw, home_kw in DEC_15_EVENT:
+        energy.add(NOW + 60 * minutes, battery_kw, GAP, home_kw)
+    # Matches what the sensor showed on that install.
+    assert energy.discharged_kwh == pytest.approx(1.573, abs=0.001)
+    # The house share is within 2% of Base's own figure.
+    assert energy.to_home_since(NOW) == pytest.approx(1.051, rel=0.02)
+    assert energy.discharged_since(NOW) > energy.to_home_since(NOW)
+
+
+def test_battery_to_home_is_capped_at_the_house_load():
+    energy = _run([])
+    energy.add(NOW, 5.0, GAP, 2.0)
+    energy.add(NOW + 300, 5.0, GAP, 2.0)
+    assert energy.to_home_since(NOW) == pytest.approx(2.0 * 300 / 3600)
+    assert energy.discharged_kwh == pytest.approx(5.0 * 300 / 3600)
+
+
+def test_charging_supplies_nothing_to_the_house():
+    energy = BatteryEnergy()
+    energy.add(NOW, -2.0, GAP, 1.5)
+    energy.add(NOW + 300, -2.0, GAP, 1.5)
+    assert energy.to_home_since(NOW) == 0.0
+
+
+def test_no_house_load_skips_only_the_house_share():
+    energy = BatteryEnergy()
+    energy.add(NOW, 3.0, GAP, None)
+    energy.add(NOW + 300, 3.0, GAP, 1.0)
+    energy.add(NOW + 600, 3.0, GAP, 1.0)
+    assert energy.discharged_kwh == pytest.approx(3.0 * 600 / 3600)
+    assert energy.to_home_since(NOW) == pytest.approx(1.0 * 300 / 3600)
+
+
+def test_older_store_data_without_the_house_share_loads():
+    energy = _run([(NOW, 6.0), (NOW + 300, 6.0)])
+    data = energy.as_dict()
+    del data["last_to_home"], data["to_home_by_hour"]
+    restored = BatteryEnergy.from_dict(data)
+    assert restored.discharged_kwh == energy.discharged_kwh
+    assert restored.to_home_by_hour == {}

@@ -486,6 +486,9 @@ async def test_battery_charged_and_discharged_totals(hass, setup_integration, fa
     )
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     assert diagnostics["battery_energy"]["supported"] is True
+    # The fake house uses 0.8 kW, so that is the battery's share of it.
+    assert "to_home_24h_kwh" in diagnostics["battery_energy"]
+    assert coordinator._battery_energy.to_home_by_hour
     assert diagnostics["battery_energy"]["skipped_hours"] == 0
 
 

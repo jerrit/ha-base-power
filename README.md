@@ -149,7 +149,7 @@ Base posts each day's last hour a few minutes after midnight, after the daily se
 
 Base's hourly data only reaches back 24 hours. If Home Assistant or Base is down for longer, the hours in between never arrive. Every 6 hours the integration compares each finished day with Base's daily total and adds what is missing, so the (Total) sensors catch up. The catch-up lands at the time it is found, not at the hours it was used. Days before the sensors were first added are not filled in.
 
-Base sends no battery energy by day, only a 24-hour total, and nothing for charging. **Battery Discharged (Total)** and **Battery Charged (Total)** are built from Battery Power instead. Base refreshes Battery Power every 5 minutes, so that is their resolution: a discharge shorter than a few minutes may be missed. If Base misses two snapshots in a row, or Home Assistant is down, the time in between adds nothing rather than a guess. Both sensors show unknown when the live update interval is longer than 5 minutes or polling is turned off. Diagnostics show the last 24 hours next to Base's own Battery to Home (24 h), as a check.
+Base sends no battery energy by day, only a 24-hour total, and nothing for charging. **Battery Discharged (Total)** and **Battery Charged (Total)** are built from Battery Power instead. Base refreshes Battery Power every 5 minutes, so that is their resolution: a discharge shorter than a few minutes may be missed. If Base misses two snapshots in a row, or Home Assistant is down, the time in between adds nothing rather than a guess. Both sensors show unknown when the live update interval is longer than 5 minutes or polling is turned off. Battery Discharged includes what the battery sends to the grid during a grid support event; Base's own Battery to Home (24 h) counts only what reached the house. Diagnostics show the battery's share of the house load for the last 24 hours next to Base's figure, as a check.
 
 Usage and energy sensors turn **unavailable** when Base has sent no new usage data for four refreshes in a row (about an hour). Live sensors such as Grid Power and Grid Voltage are not affected.
 
@@ -212,7 +212,14 @@ Then use **Base Power Grid Import (Total)** for Grid consumption and **Solar to 
 
 Use the (Total) sensors. The daily sensors still work but miss each day's last hour, about 5% of daily use.
 
-**Battery:** add a battery system with **Battery Charged (Total)** for energy going in and **Battery Discharged (Total)** for energy coming out. Don't use Battery to Home Energy: it stays unknown on any day the battery ran. Because Home Usage (Total) already includes what the battery supplied, the dashboard's home total reads high on days the battery discharges and low on days it recharges. Over a full cycle the two roughly cancel.
+**Battery:** add a battery system with **Battery Charged (Total)** for energy going in and **Battery Discharged (Total)** for energy coming out. Don't use Battery to Home Energy: it stays unknown on any day the battery ran.
+
+The battery panel itself is accurate, but two things make the dashboard's home total read off on some days:
+
+- **Grid support exports count as house use.** During a grid support event the battery often sends more than the house needs, and the rest goes to the grid. Battery Discharged counts all of it, because that is what left the battery. Base sends no grid export total, so the dashboard has nowhere to put the export and adds it to home use. In one 35-minute event the battery put out 1.6 kWh while the house used about 1.05 kWh; the other 0.5 kWh or so went to the grid.
+- **Home Usage (Total) already includes what the battery supplied.** So the battery's share of the house is counted once in Grid consumption and again as battery output. Recharging later takes energy back out, so over a full charge and discharge the two roughly cancel, but a single day can be off by a few kWh.
+
+**Expect Battery Charged to be much larger than Battery Discharged.** The battery draws from the grid even when idle, in short top-ups of a few hundred watts. On one 25 kWh battery in December this was about 1.8 kWh a day with the charge level flat, likely heating and standby power. Recharging after a discharge also takes more than came out. The Energy dashboard shows the difference as battery losses. That is real energy from the grid, just not energy you get back.
 
 Home Usage Today and Solar to Home fill from today's hourly samples. Battery to Home stays unknown. Recent usage fills Current Power, the daily totals, and the interval sensors. Daily totals count local-midnight onward, not the whole trailing 24 hours.
 
@@ -254,6 +261,7 @@ Confirm the sensors below after restarting Home Assistant. A passing check with 
 - **Daily Average Grid Interval.** Today's usage total divided by the number of 15-minute intervals today. Unknown when today has no intervals.
 - **Grid Current.** `power_from_grid_kw * 1000 / voltage_volts` when voltage is above 0. Negative power is export and stays negative. Unknown when either reading is missing.
 - **Grid Voltage, Power from Grid, Battery Power, Solar Power.** Read from the same 60-second service-status and snapshot poll as Grid Current, so they add no API calls. Base sends kW in steps of 0.1, so the sensors move in 100 W steps. Unknown when Base sends no reading. Battery Power is Base's `from_storage` flow. Discharging is positive. Charging is negative. Confirmed on the v2 snapshot during a top-up on the development account: -0.5 kW with 1.6 kW from the grid and 1.1 kW to the home. The retired service context used the same sign. A very slow charge can still read 0.
+- **Battery Discharged and Battery Charged (Total).** After a grid support event, download diagnostics within 24 hours. Under `battery_energy`, `to_home_24h_kwh` should be close to `base_battery_to_home_24h_kwh`; on one event it was 1.03 against Base's 1.05. `discharged_24h_kwh` is higher when the battery also sent power to the grid. Both totals should stay unknown with a live update interval over 5 minutes.
 - **Battery Charging.** Follows Battery Power when it shows a charge, confirmed during top-ups on the development account. Otherwise Base's whole-percent charge decides, so the sensor holds the last direction it saw. Check it during a real recharge after a discharge.
 - **WiFi SSID.** Should match the network shown in the Base app without choosing anything. `source` should read `base`.
 - **Next Service Visit.** Not seen with a value yet. If Base has a visit scheduled for you, check that the time matches the app.
@@ -293,6 +301,8 @@ Base's backup hours appear to be stored energy divided by load, with no allowanc
 - **`homeassistant.update_entity`** now reads battery level, power, and grid status. It refreshed only usage before, so on-demand polling didn't update the live sensors.
 - After one missed live call, the last reading is kept until the next poll, so a longer interval doesn't blank the live sensors.
 - **Battery Connected** and **Battery Status** fall back to the newer v2 calls when the older `DashboardAPI` gives no answer. Without that, they'd go unknown if Base removes the rest of that API, as it did the `Mobile*` calls. Base app 1.16.0 no longer calls it.
+- **Power from Grid**, **Battery Power**, **Solar Power**, and backup time no longer drop to unknown when only the battery snapshot call fails (issue #38).
+- Adds **Battery Discharged (Total)** and **Battery Charged (Total)**, running totals for the Energy dashboard's battery section, added up from Battery Power (issue #38). Base refreshes Battery Power every 5 minutes, so that is their resolution. Diagnostics compare the battery's share of the house load with Base's own 24-hour figure.
 
 ### v1.15.2
 - **`GEN3 DUAL`** (two Base Cores) is mapped to 78.4 kWh. It depended on the backup-time estimate, which stopped working on grid after 2026-11-24, so System Capacity and Battery Level were wrong on grid.
