@@ -4,3 +4,7 @@
 pytest-homeassistant==2026.12.2
 pytest-cov==7.1.0
 ruff==0.17.8
+# habluetooth 10 removed util.recover_adapter, which pytest-homeassistant
+# 2026.12.2 still patches, so every test errors in setup. Drop this pin
+# once a pytest-homeassistant release works with habluetooth 10.
+habluetooth<10
